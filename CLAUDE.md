@@ -194,7 +194,7 @@ day. This is not tidiness, it is what makes a regression attributable: when
 the rhythm broke on 09-15 (21 commits over 3 days, nothing shipped) a real
 regression sat inside the batch for five hours and was found by accident.
 Two changes in one arm cannot be told apart by any measurement afterwards.
-`/ship` sequences one change end to end.
+The steps below and `RELEASING.md` sequence one change end to end.
 
 1. Work on `main` in the canonical clone. Small focused commits; commit message = one factual title, body explains the measured reason. No taglines.
 2. Before claiming anything works:
@@ -317,7 +317,7 @@ specialisation is the strongest measured effect in the project.
 **Measure the change's EXPOSURE before building it.** Text the model reads
 can only move behaviour on the turns where it appears, and that number sets
 how much evidence the change owes: under 1 % of turns is a footnote, over
-5 % is a live wire. `~/.claude/skills/ship/scripts/corpus.py` replays a
+5 % is a live wire. `tools/local/corpus.py` (local only, git-ignored) replays a
 predicate over every real session in `~/.shellai/chatlog` (196 turns as of
 2026-09-18; sessions whose backend is `mock` are skipped, because a test
 suite had written 93 of them into the real log and every "of 306 real

@@ -66,7 +66,7 @@ as the gate set: only cases that never miss belong in a pass/fail bar.
 When the release changes the binary, `REQUIRED_NPURUN`, the launcher's
 environment, the runtime config keys, compaction, or the prompt — also:
 
-3. `python evals/cases_extended.py --runs 3` on a fresh server, then
+3. `python evals/cases_extended.py --runs 3` (5 when the prompt text changed) on a fresh server, then
    `python evals/gate.py --baseline <b1> --baseline <b2> <candidate>`: PASS,
    rechecks included.
 4. `python evals/cases_multiturn.py --runs 3 --think-time 15` on a fresh
