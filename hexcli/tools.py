@@ -1149,7 +1149,10 @@ def run_code_tool(
 
 def folder_names(cwd: str, limit: int = 12) -> str:
     """The folder's own entries, comma separated, folders with a slash.
-    Hidden entries are left out; past `limit` the rest is a count."""
+    Hidden entries are left out; past `limit` the rest is a count. Nothing
+    for the home folder, whose first names say nothing about the request."""
+    if os.path.normcase(os.path.abspath(cwd)) == os.path.normcase(os.path.expanduser("~")):
+        return ""
     try:
         entries = sorted((e for e in os.scandir(cwd) if not e.name.startswith((".", "__"))),
                          key=lambda e: e.name.lower())

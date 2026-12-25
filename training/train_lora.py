@@ -126,9 +126,12 @@ def main() -> int:
             wt[k] = w
         ids, mask, lab, wt = ids.cuda(), mask.cuda(), lab.cuda(), wt.cuda()
         with torch.autocast("cuda", dtype=torch.bfloat16):
-            logits = model(input_ids=ids, attention_mask=mask).logits[:, :-1]
-        flat = torch.nn.functional.cross_entropy(logits.float().transpose(1, 2), lab[:, 1:], reduction="none")
-        keep = (lab[:, 1:] != -100).float() * wt[:, None]
+            # scores only where some row has a target: the whole prompt's would need 12 GB
+            at = (lab[:, 1:] != -100).any(0).nonzero().squeeze(1)
+            logits = model(input_ids=ids, attention_mask=mask, logits_to_keep=at).logits
+        lab = lab[:, 1:][:, at]
+        flat = torch.nn.functional.cross_entropy(logits.float().transpose(1, 2), lab, reduction="none")
+        keep = (lab != -100).float() * wt[:, None]
         return (flat * keep).sum(), keep.sum()
 
     @torch.no_grad()

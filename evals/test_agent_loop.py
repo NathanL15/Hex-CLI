@@ -23,6 +23,7 @@ if sys.platform == "win32":
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import hexcli.agent as sa
+from hexcli.tools import folder_names
 
 # Consent prompts wait for a human; the offline suites are not one. Several
 # cases here deliberately leave a destructive-command prompt unanswered, and
@@ -311,6 +312,11 @@ def test_the_request_names_the_files_in_the_folder() -> None:
     many = {f"f{i:02d}.txt": "" for i in range(15)}
     _answer, sent = _hive_turn({"workspace_files": True}, [_HIVE_3], many)
     assert "f11.txt, and 3 more\n" in sent[0], sent[0]
+    with tempfile.TemporaryDirectory() as home:      # the home folder is not a project
+        Path(home, "a.txt").write_text("", encoding="utf-8")
+        assert folder_names(home) == "a.txt"
+        with unittest.mock.patch.dict("os.environ", {"USERPROFILE": home, "HOME": home}):
+            assert folder_names(home) == ""
 
 
 def test_args_key_missing_its_quote_and_colon_is_repaired() -> None:

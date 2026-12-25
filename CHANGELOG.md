@@ -13,11 +13,15 @@ the Hexagon NPU, not single-run anecdotes.
   Reading several files with equal contents had the same problem.
 - An answer nested under `args` is shown. Hex printed the last tool output
   in its place.
+- A tool call written `"args{...}` or `"args({...})}`, without the key's
+  closing quote and colon, is read as meant. The call ran with no arguments
+  and failed. The NPU model did this in 2 of about 10,000 runs, the
+  unquantized model in 3 of 10 `run_code` calls.
 - Removed code nothing called. One command runs every offline suite
   (`python evals/run_offline.py`), and CI runs them on x64 and ARM64 and
   installs the built wheel.
 
-Neither fix changes a recorded score: no run in the saved results (about
+The first two change no recorded score: no run in the saved results (about
 10,000) hit either case. A larger model on new tasks did.
 
 ## 2.24.1 — 2026-12-25
