@@ -337,6 +337,19 @@ def test_what_counts_as_a_no_data_answer() -> None:
         assert not sa._says_no_data(text), text
 
 
+def test_args_key_missing_its_quote_and_colon_is_repaired() -> None:
+    want = {"action": "tool", "tool": "run_code", "args": {"path": "a.py", "timeout": 5}}
+    for raw in ('{"action":"run_code","args{"path":"a.py","timeout":5}}',
+                '{"action":"run_code","args({"path":"a.py","timeout":5})}',
+                '{"action":"run_code","args={"path":"a.py","timeout":5}}',
+                '{"action":"run_code","args":{"path":"a.py","timeout":5}}'):
+        assert sa.parse_agent_action(raw) == want, (raw, sa.parse_agent_action(raw))
+    # the same characters inside a file being written are left alone
+    body = 'x = {"action":"run_code","args{"path"'
+    raw = json.dumps({"action": "write_file", "args": {"path": "n.txt", "content": body}})
+    assert sa.parse_agent_action(raw)["args"]["content"] == body
+
+
 def test_finish_message_nested_in_args_is_the_answer() -> None:
     got = sa.parse_agent_action('{"action":"finish","args":{"message":"The honey sign is wrong."}}')
     assert got == {"action": "finish", "message": "The honey sign is wrong."}, got
@@ -2261,6 +2274,7 @@ TESTS = [
     test_a_no_data_answer_without_looking_is_sent_back_once,
     test_the_request_names_the_files_in_the_folder,
     test_what_counts_as_a_no_data_answer,
+    test_args_key_missing_its_quote_and_colon_is_repaired,
     test_finish_message_nested_in_args_is_the_answer,
     test_error_loop_requires_identical_outputs,
     test_safety_gate_blocks_destructive_with_confirm_true,

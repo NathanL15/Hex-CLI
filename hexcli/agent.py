@@ -1203,7 +1203,8 @@ def _run_autopilot_turn(
         system_prompt = build_direct_prompt(cwd)
         max_steps = min(max_steps, 4)
 
-    ws = workspace_snapshot(cwd, files=bool(config.get("workspace_files", False)))
+    ws = workspace_snapshot(cwd, files=bool(config.get("workspace_files", False)),
+                            git_words=bool(config.get("workspace_git_words", False)))
     user_content = f"{ws}\nWorking directory: {cwd}\n\nRequest: {query.strip()}"
     if config.get("prompt_stable_prefix", False):
         # The date left the system prompt (stable prefix); it rides here.

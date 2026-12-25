@@ -240,8 +240,29 @@ def describe_json_error(raw_text: str) -> str:
     return f"{err.msg} at character {err.pos - start}, near: {repaired[lo:hi]!r}"
 
 
+# {"action":"run_code","args{"path":"a.py"}}: the key's closing quote and
+# colon left out, sometimes with a bracket or an equals sign in their place.
+# The stray-quote repair then read `args{` as a value and the call went out
+# with no arguments ("run_code requires 'path'"). On the unquantized 4B this
+# is 3 in 10 run_code calls (2026-12-25); on the NPU bundle, 2 replies in
+# 10,000 runs. Anchored to the head of the reply, so file contents that hold
+# the same characters are never touched.
+_ARGS_KEY_RE = re.compile(r'^(\s*\{\s*"action"\s*:\s*"\w+"\s*,\s*"args)\s*(\(|=)?\s*(?=\{)')
+
+
+def _repair_args_key(text: str) -> str:
+    m = _ARGS_KEY_RE.match(text)
+    if not m:
+        return text
+    rest = text[m.end():]
+    if m.group(2) == "(":
+        rest = re.sub(r"\)\s*\}\s*$", "}", rest)
+    return m.group(1) + '":' + rest
+
+
 def parse_json_object(raw_text: str) -> dict[str, Any] | None:
     text = strip_thinking(raw_text).strip()
+    text = _repair_args_key(text)
     if not text:
         return None
     # Direct parse

@@ -1160,7 +1160,7 @@ def folder_names(cwd: str, limit: int = 12) -> str:
     return ", ".join(names[:limit]) + (f", and {more} more" if more > 0 else "")
 
 
-def workspace_snapshot(cwd: str, *, files: bool = False) -> str:
+def workspace_snapshot(cwd: str, *, files: bool = False, git_words: bool = False) -> str:
     """Return a compact ≤150-token workspace context line prepended to each agent turn."""
     p = Path(cwd)
     parts: list[str] = []
@@ -1194,7 +1194,11 @@ def workspace_snapshot(cwd: str, *, files: bool = False) -> str:
                 cwd=cwd, capture_output=True, text=True, timeout=0.5,
             )
             dirty = bool(status.stdout.strip())
-            parts.append(f"git:{branch}{'*' if dirty else ''}")
+            if git_words:
+                parts.append(f"git repository on branch {branch}, "
+                             + ("with uncommitted changes" if dirty else "nothing uncommitted"))
+            else:
+                parts.append(f"git:{branch}{'*' if dirty else ''}")
     except Exception:
         pass
 
