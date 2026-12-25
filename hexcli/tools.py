@@ -630,7 +630,8 @@ def search_files_tool(pattern: str, path_text: str, glob_pattern: str, output_li
     except re.error as exc:
         raise RuntimeError(f"Invalid regex: {exc}") from exc
     try:
-        candidates = sorted(search_path.rglob(glob_pattern))
+        # A file as the path means "in this file"; rglob finds nothing under one.
+        candidates = [search_path] if search_path.is_file() else sorted(search_path.rglob(glob_pattern))
     except ValueError as exc:
         raise RuntimeError(f"Invalid glob pattern {glob_pattern!r}: {exc}") from exc
     except (OSError, PermissionError):
@@ -661,7 +662,8 @@ def search_files_tool(pattern: str, path_text: str, glob_pattern: str, output_li
         except (OSError, PermissionError):
             pass
     result = "\n".join(results) if results else f"No matches for '{pattern}'"
-    ui.tool_event("search", f"'{pattern}' in {search_path}/**/{glob_pattern}  ({len(results)} matches)")
+    where = search_path if search_path.is_file() else f"{search_path}/**/{glob_pattern}"
+    ui.tool_event("search", f"'{pattern}' in {where}  ({len(results)} matches)")
     return trim_text(result, output_limit)
 
 
@@ -1092,6 +1094,26 @@ def offer_keyboard_window(command: str, result: str) -> str | None:
             f"Before it waited for the keyboard it printed:\n\n{printed or '(nothing)'}")
 
 
+def _script_policy() -> list[str]:
+    """Windows ships with PowerShell scripts blocked. When nobody has set a
+    policy, allow local ones for this run; a policy someone chose stands."""
+    try:
+        import winreg
+        key = r"SOFTWARE\Microsoft\PowerShell\1\ShellIds\Microsoft.PowerShell"
+        policies = r"SOFTWARE\Policies\Microsoft\Windows\PowerShell"
+        for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+            for path in (key, policies):
+                try:
+                    with winreg.OpenKey(root, path) as k:
+                        if winreg.QueryValueEx(k, "ExecutionPolicy")[0]:
+                            return []
+                except OSError:
+                    continue
+    except ImportError:
+        return []
+    return ["-ExecutionPolicy", "RemoteSigned"]
+
+
 def run_code_tool(
     path_text: str,
     run_args: list[str],
@@ -1121,7 +1143,7 @@ def run_code_tool(
     if ext in {".js", ".mjs", ".cjs"} and not shutil.which("node"):
         raise RuntimeError("node not found on PATH — cannot run .js/.mjs/.cjs files")
     if ext == ".ps1":
-        cmd_prefix = [shell_exe, "-NoLogo", "-NoProfile", "-File"]
+        cmd_prefix = [shell_exe, "-NoLogo", "-NoProfile", *_script_policy(), "-File"]
     else:
         cmd_prefix = _RUN_CODE_INTERPRETERS.get(ext)
         if cmd_prefix is None:
