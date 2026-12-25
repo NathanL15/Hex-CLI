@@ -299,20 +299,7 @@ def _hive_turn(cfg: dict[str, Any], replies: list[str], folder: dict[str, str]) 
         return answer, sent
 
 
-_NO_DATA = '{"action":"finish","message":"I cannot determine which hive has no queen, as no data was provided."}'
 _HIVE_3 = '{"action":"finish","message":"Hive 3."}'
-
-
-def test_a_no_data_answer_without_looking_is_sent_back_once() -> None:
-    on = {"look_before_no_data": True}
-    answer, sent = _hive_turn(on, [_NO_DATA, _HIVE_3], {"hives.csv": "3,none\n"})
-    assert answer == "Hive 3." and any("hives.csv" in s and "not looked" in s for s in sent), (answer, sent)
-    answer, _sent = _hive_turn(on, [_NO_DATA, _NO_DATA, _HIVE_3], {"hives.csv": "3,none\n"})
-    assert "cannot determine" in answer, "one nudge, then the answer stands"
-    answer, _sent = _hive_turn(on, [_NO_DATA, _HIVE_3], {})
-    assert "cannot determine" in answer, "an empty folder has nothing to look at"
-    answer, _sent = _hive_turn({"look_before_no_data": False}, [_NO_DATA, _HIVE_3], {"hives.csv": "3,none\n"})
-    assert "cannot determine" in answer, answer
 
 
 def test_the_request_names_the_files_in_the_folder() -> None:
@@ -324,17 +311,6 @@ def test_the_request_names_the_files_in_the_folder() -> None:
     many = {f"f{i:02d}.txt": "" for i in range(15)}
     _answer, sent = _hive_turn({"workspace_files": True}, [_HIVE_3], many)
     assert "f11.txt, and 3 more\n" in sent[0], sent[0]
-
-
-def test_what_counts_as_a_no_data_answer() -> None:
-    for text in ("I cannot determine which hive has no queen at the moment.",
-                 "No relevant files were found in the workspace.",
-                 "The request is ambiguous. Please clarify what you mean.",
-                 "Please provide the list of stamps."):
-        assert sa._says_no_data(text), text
-    for text in ("Hive 3 has no queen.", "41 bags.", "No. It does not provide the probability that H0 is true.",
-                 "Use git restore --staged notes.txt."):
-        assert not sa._says_no_data(text), text
 
 
 def test_args_key_missing_its_quote_and_colon_is_repaired() -> None:
@@ -2271,9 +2247,7 @@ TESTS = [
     test_error_loop_detection_stops_agent,
     test_three_edits_to_one_file_are_not_a_loop,
     test_files_with_the_same_contents_are_not_a_loop,
-    test_a_no_data_answer_without_looking_is_sent_back_once,
     test_the_request_names_the_files_in_the_folder,
-    test_what_counts_as_a_no_data_answer,
     test_args_key_missing_its_quote_and_colon_is_repaired,
     test_finish_message_nested_in_args_is_the_answer,
     test_error_loop_requires_identical_outputs,

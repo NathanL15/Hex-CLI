@@ -70,10 +70,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # the agent to check its work. (Was read from config but declared nowhere,
     # so `/config require_verification false` reported an unknown key.)
     "require_verification": True,
-    # Name the folder's files with each request, and send back once an answer
-    # that says the data is missing when the turn never looked.
+    # Name the folder's files with each request.
     "workspace_files": False,
-    "look_before_no_data": False,
     # Confine file MUTATIONS to the working directory (reads stay free).
     "workspace_write_scope": True,
     # Extra roots the agent may write to (absolute paths, ~ expanded).
@@ -156,7 +154,6 @@ _CONFIG_SETTABLE: dict[str, str] = {
     "workspace_write_allow":          "list",
     "require_verification":           "bool",
     "workspace_files":                "bool",
-    "look_before_no_data":            "bool",
     "show_diffs":                     "bool",
     "conditional_rules":              "bool",
     "prompt_split":                   "bool",

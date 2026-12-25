@@ -1203,8 +1203,7 @@ def _run_autopilot_turn(
         system_prompt = build_direct_prompt(cwd)
         max_steps = min(max_steps, 4)
 
-    ws = workspace_snapshot(cwd, files=bool(config.get("workspace_files", False)),
-                            git_words=bool(config.get("workspace_git_words", False)))
+    ws = workspace_snapshot(cwd, files=bool(config.get("workspace_files", False)))
     user_content = f"{ws}\nWorking directory: {cwd}\n\nRequest: {query.strip()}"
     if config.get("prompt_stable_prefix", False):
         # The date left the system prompt (stable prefix); it rides here.
@@ -1244,7 +1243,6 @@ def _run_autopilot_turn(
     _ran_anything = False          # any run_code / run_command this turn: the evidence a behaviour claim needs
     _claim_nudge_used = False
     _intent_nudge_used = False
-    _look_nudge_used = False
     _contradiction_nudge_used = False
     _unbacked_claim = False
     # The last test run's failure output (None once a run passes), so a
@@ -1395,17 +1393,6 @@ def _run_autopilot_turn(
                     messages.append({"role": "user", "content": _claim_nudge_text(claim)})
                     continue
                 _unbacked_claim = True
-            # "No data was provided" from a turn that never looked. The
-            # answer is often in a file the request did not name.
-            if (not _look_nudge_used and not tools_used and not direct_stage
-                    and config.get("look_before_no_data", False)
-                    and _says_no_data(msg)):
-                _names = tools.folder_names(cwd)
-                if _names:
-                    _look_nudge_used = True
-                    messages.append({"role": "assistant", "content": strip_thinking(raw)})
-                    messages.append({"role": "user", "content": _look_nudge_text(_names)})
-                    continue
             # A "not found" the turn's own tool output disproves. One
             # nudge naming the line that contradicts it.
             if (not _contradiction_nudge_used and config.get("require_verification", True)):
@@ -1918,31 +1905,6 @@ _NAMES_WORKSPACE_RE = re.compile(
     r"\b(file|files|directory|directories|folder|workspace|codebase|repo|repository"
     r"|project|path|disk|system)\b"
     r"|\S+\.(py|ps1|html|js|txt|md|json|csv|ts|css)\b", re.IGNORECASE)
-
-# An answer that hands the question back for want of information.
-_NO_DATA_RE = re.compile(
-    r"\b(cannot|can't|can not|could not|couldn't|unable to|not possible to)\s+(be\s+)?"
-    r"(determined?|answer(ed)?|tell|identif(y|ied)|address(ed)?|confirm(ed)?|provided?|find|found|say|know|help)\b"
-    r"|\bno\s+(\w+\s+){0,3}(data|files?|information|context|details?|records?|lists?)\b[^.]{0,60}"
-    r"\b(provided|found|available|given|referenced|present|exists?|related|indicat\w+)\b"
-    r"|\b(don't|do not|doesn't|does not)\s+(have|provide|include|specify|contain|mention)\b"
-    r"|\b(ambiguous|unclear|lacks?|insufficient|not enough|without (access|knowing|more|any))\b"
-    r"|\b(please|could you|can you)\s+(\w+\s+)?(provide|clarify|specify|share|upload|point|give|tell)\b",
-    re.IGNORECASE)
-
-
-def _says_no_data(msg: str) -> bool:
-    """Short enough to be the whole answer, not a yes or no, and a hand-back."""
-    return (len(msg) < 700 and "```" not in msg
-            and not re.match(r"\s*(yes|no)[,.:;]", msg, re.IGNORECASE)
-            and bool(_NO_DATA_RE.search(msg)))
-
-
-def _look_nudge_text(names: str) -> str:
-    return (f"You have not looked yet. This folder holds: {names}. If the answer could be "
-            f"in one of them, read it (read_file, or list_directory for a folder) and answer "
-            f"from what it says. Respond with JSON only.")
-
 
 _SEARCH_TOOLS = frozenset({"find_files", "search_files", "list_directory", "grep", "shell"})
 
