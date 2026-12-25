@@ -97,6 +97,41 @@ def save_merged(model, base, out):
     print(f"{changed} of {len(seen)} tensors changed")
 
 
+def q4_0(w):
+    """What `w` becomes in a GGUF Q4_0 file: 32 weights share one float16 scale, 16 levels."""
+    import torch
+    x = w.float().reshape(-1, 32)
+    top = x.gather(1, x.abs().argmax(1, keepdim=True))
+    d = top / -8
+    inv = torch.where(d == 0, torch.zeros_like(d), 1 / d)
+    q = torch.trunc(x * inv + 8.5).clamp(0, 15) - 8
+    return (q * d.half().float()).reshape(w.shape)
+
+
+def train_as_q4_0(model) -> int:
+    """Every LoRA layer computes with its merged weight rounded to Q4_0; gradients skip the rounding."""
+    import types
+
+    import torch
+    from peft.tuners.lora import Linear
+
+    def forward(self, x, *_a, **_k):
+        base, name = self.get_base_layer(), self.active_adapters[0]
+        with torch.autocast("cuda", enabled=False):
+            full = base.weight.float() + self.scaling[name] * (self.lora_B[name].weight @ self.lora_A[name].weight)
+            with torch.no_grad():
+                shift = q4_0(full.to(torch.bfloat16)) - full      # the file is made from bfloat16 weights
+            weight = (full + shift).to(x.dtype)
+        return torch.nn.functional.linear(x, weight, base.bias)
+
+    layers = [m for m in model.modules() if isinstance(m, Linear)]
+    for m in layers:
+        if m.get_base_layer().weight.shape[1] % 32:
+            raise ValueError("row length is not a multiple of 32")
+        m.forward = types.MethodType(forward, m)
+    return len(layers)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", required=True, nargs="+")
@@ -109,6 +144,7 @@ def main() -> int:
     ap.add_argument("--micro", type=int, default=8)
     ap.add_argument("--max-len", type=int, default=4096)
     ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--q4", action="store_true", help="train with the weights rounded as the Q4_0 file will be")
     ap.add_argument("--dev", type=float, default=0.04, help="share of task families held back for the dev loss")
     ap.add_argument("--dry-run", action="store_true", help="encode the data, print one example and stop")
     args = ap.parse_args()
@@ -143,6 +179,8 @@ def main() -> int:
     model = get_peft_model(model, LoraConfig(r=args.rank, lora_alpha=args.rank, lora_dropout=0.0,
                                              target_modules=targets, task_type="CAUSAL_LM"))
     model.print_trainable_parameters()
+    if args.q4:
+        print("layers trained as Q4_0:", train_as_q4_0(model))
     params = [p for p in model.parameters() if p.requires_grad]
     for p in params:
         p.data = p.data.float()
