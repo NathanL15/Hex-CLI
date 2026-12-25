@@ -183,9 +183,11 @@ def main() -> int:
     merged.save_pretrained(out / "merged")
     from huggingface_hub import snapshot_download
     src = Path(args.base) if Path(args.base).exists() else Path(snapshot_download(
-        args.base, allow_patterns=["*token*", "*.txt", "*.jinja", "generation_config.json"]))
-    for f in src.iterdir():   # the tokenizer exactly as published, not a re-save
-        if f.is_file() and ("token" in f.name or f.suffix in (".txt", ".jinja") or f.name == "generation_config.json"):
+        args.base, allow_patterns=["*token*", "*.txt", "*.jinja", "*config.json"]))
+    # Tokenizer and config exactly as published. transformers 5 saves rope_theta under rope_parameters,
+    # which the NPU export's transformers 4.51 ignores: it would build the model with 10,000, not 5,000,000.
+    for f in src.iterdir():
+        if f.is_file() and ("token" in f.name or f.suffix in (".txt", ".jinja") or f.name in ("config.json", "generation_config.json")):
             shutil.copy(f.resolve(), out / "merged" / f.name)
     print("saved", out / "merged")
     return 0
