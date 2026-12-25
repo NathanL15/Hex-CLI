@@ -19,9 +19,10 @@ import threading
 import uuid
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
-import numpy as np
+if TYPE_CHECKING:
+    import numpy as np
 
 _STORE_DIR_NAME = ".shellai/vector_store"
 _EMBED_DIM = 384
@@ -45,6 +46,13 @@ _RULES_PATH = Path.home() / ".shellai" / "memory_rules.md"
 # NPU inference lock — serialises LLM calls (call_llm acquires it).
 _NPU_INFERENCE_LOCK: threading.Lock = threading.Lock()
 
+
+
+def _load_numpy() -> None:
+    """numpy is a third of the time Hex takes to import, and most sessions start
+    without touching memory."""
+    global np
+    import numpy as np
 
 
 class _Embedder:
@@ -87,6 +95,7 @@ class _Embedder:
             self._unavailable = True
 
     def embed(self, texts: list[str]) -> np.ndarray | None:
+        _load_numpy()
         self._ensure_loaded()
         if self._unavailable or not texts:
             return None
@@ -135,6 +144,7 @@ class VectorStore:
             self._dir = base / _STORE_DIR_NAME
         self._vectors_path = self._dir / "vectors.npz"
         self._meta_path = self._dir / "metadata.json"
+        _load_numpy()
         self._vectors: np.ndarray = np.zeros((0, _EMBED_DIM), dtype=np.float32)
         self._meta: list[dict[str, Any]] = []
         self._loaded = False

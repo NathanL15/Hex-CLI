@@ -467,7 +467,7 @@ def test_double_escaped_python_body_keeps_its_string_escapes() -> None:
     body = (Path(__file__).resolve().parent / "fixtures"
             / "write_2026-09-18_calculator_mixed_escapes.txt").read_text(encoding="utf-8")
     assert _p2.looks_double_escaped(body)
-    full = _p2.unescape_json(body)
+    full = _p2._unescape_json(body)
     try:
         _ast.parse(full)
         raise AssertionError("the full decode should not parse; the fixture would be moot")

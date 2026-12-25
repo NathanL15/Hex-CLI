@@ -6,6 +6,8 @@ the Hexagon NPU, not single-run anecdotes.
 
 ## Unreleased
 
+- Hex loads numpy when memory is first used, not at start: importing the agent
+  takes 0.35 s instead of 0.52 s.
 - Colour codes are removed from command output before the model reads it.
   PowerShell writes them around table headings and errors. In 565 benchmark
   runs a third of command results had them, and they were a quarter of that

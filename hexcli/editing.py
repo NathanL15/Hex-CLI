@@ -137,11 +137,6 @@ def _apply_one(content: str, search: str, replace: str, block_no: int) -> tuple[
     return "", _no_match_error(c_lines, s_lines, block_no)
 
 
-def unescape_json(text: str) -> str:
-    """Decode one level of JSON escapes (\\" \\n \\t \\\\)."""
-    return _unescape_json(text)
-
-
 _QUOTE_ADJACENT_NL = re.compile(r'(["\'])\\n|\\n(["\'])')
 
 

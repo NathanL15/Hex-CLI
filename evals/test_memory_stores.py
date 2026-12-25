@@ -8,6 +8,7 @@ Usage:
 """
 from __future__ import annotations
 
+import subprocess
 import sys
 import tempfile
 import unittest.mock
@@ -25,6 +26,13 @@ import hexcli.memory as mem
 # ---------------------------------------------------------------------------
 # Feature 13 — Global vs project memory split
 # ---------------------------------------------------------------------------
+
+def test_starting_hex_does_not_load_numpy() -> None:
+    code = "import sys, hexcli.agent, hexcli.repl; print('numpy' in sys.modules)"
+    out = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True,
+                         cwd=Path(__file__).resolve().parents[1])
+    assert out.stdout.strip() == "False", out.stdout
+
 
 def test_routing_file_touch_goes_to_project_store() -> None:
     project_adds: list[str] = []
@@ -307,6 +315,7 @@ def _run(fn: Any) -> bool:
 
 
 TESTS = [
+    test_starting_hex_does_not_load_numpy,
     test_routing_file_touch_goes_to_project_store,
     test_routing_no_file_touch_goes_to_global_store,
     test_routing_empty_tools_skipped,
