@@ -573,10 +573,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("query", nargs="*",
                         help="Question or task. Piped stdin is added as context, or used as the "
                              "request when there is no argument. Without one, the REPL starts.")
-    parser.add_argument("--config", default=str(DEFAULT_CONFIG_PATH),
-                        help="Config file (default: shellai.json in the home folder).")
+    parser.add_argument("--config", default=str(paths.default_config_path()),
+                        help="Config file (default: the one hex writes for the NPU server).")
     parser.add_argument("--backend", choices=["ollama", "openai"],
-                        help="Server protocol; the launcher sets openai for npurun.")
+                        help="Server protocol; npurun uses openai.")
     parser.add_argument("--model", help="Model name to request from the server.")
     parser.add_argument("--print-config", action="store_true", help="Print the merged config and exit.")
     parser.add_argument("--version", action="store_true", help="Print the version and exit.")

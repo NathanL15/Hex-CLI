@@ -16,6 +16,7 @@ history file rather than losing it.
 """
 from __future__ import annotations
 
+import json
 import os
 import shutil
 from pathlib import Path
@@ -73,6 +74,28 @@ def user_config_path() -> Path:
 def runtime_config_path() -> Path:
     """The config the launcher writes for the npurun server (backend wiring)."""
     return _migrated("shellai_npurun.json")
+
+
+def _generated_defaults(path: Path) -> bool:
+    """True when nobody chose the backend in this config file: it still
+    names the one a first run wrote (Ollama until 2.24.1, npurun since)."""
+    try:
+        cfg = json.loads(path.read_text(encoding="utf-8"))
+        base = str((cfg.get("openai_compatible") or {}).get("base_url") or "")
+        chosen = (cfg.get("backend"), cfg.get("model"))
+    except (OSError, ValueError, AttributeError):
+        return False
+    return (chosen == ("ollama", "qwen2.5-coder:7b")
+            or (chosen == ("openai", "qwen3-4b") and base == "http://127.0.0.1:11435/v1"))
+
+
+def default_config_path() -> Path:
+    """What `hexcli` loads without --config: the launcher's config, so both
+    commands use the same server, unless the user config names another one."""
+    user, runtime = user_config_path(), runtime_config_path()
+    if runtime.exists() and (not user.exists() or _generated_defaults(user)):
+        return runtime
+    return user
 
 
 def history_path() -> Path:

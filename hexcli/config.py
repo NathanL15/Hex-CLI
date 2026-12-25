@@ -18,8 +18,8 @@ from typing import Any
 from hexcli.tools import DEFAULT_TIMEOUT_SECONDS
 
 DEFAULT_CONFIG: dict[str, Any] = {
-    "backend": "ollama",
-    "model": "qwen2.5-coder:7b",
+    "backend": "openai",
+    "model": "qwen3-4b",
     "temperature": 0.1,
     "timeout_seconds": DEFAULT_TIMEOUT_SECONDS,
     "max_output_tokens": 512,
@@ -93,7 +93,7 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "context_warn_tokens": 0,
     "ollama": {"host": "http://127.0.0.1:11434"},
     "openai_compatible": {
-        "base_url": "http://127.0.0.1:8000/v1",
+        "base_url": "http://127.0.0.1:11435/v1",
         "api_key": "local",
     },
 }
