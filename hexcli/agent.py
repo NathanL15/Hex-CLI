@@ -2319,7 +2319,7 @@ def main() -> int:
         return 2
     except (ConnectionResetError, ConnectionAbortedError):
         ui.error_box(
-            "npurun dropped the stream connection.\n"
+            "The model server dropped the stream connection.\n"
             "Turn streaming off: /config use_streaming false"
         )
         if DEBUG:

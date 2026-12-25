@@ -1,0 +1,178 @@
+#!/usr/bin/env python3
+"""evals/test_geniex.py: the GenieX runtime: the request, the config, the server's own process.
+
+Offline: a stub HTTP server stands in for GenieX and no model is loaded.
+
+Usage: python evals/test_geniex.py
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import threading
+import traceback
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from unittest import mock
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+from hexcli import doctor, geniex, launcher, llm, repl  # noqa: E402
+
+
+def _msg(role: str, n: int, mark: str = "x") -> dict[str, str]:
+    return {"role": role, "content": mark * (n * 4)}
+
+
+def _config(url: str = "http://127.0.0.1:1/v1", **more) -> dict:
+    return {"backend": "openai", "model": "hex/m", "temperature": 0.1, "timeout_seconds": 10, "use_streaming": True,
+            "max_output_tokens": 1024, "autopilot_max_output_tokens": 4096, "geniex": {"model": "hex/m"},
+            "openai_compatible": {"base_url": url, "api_key": "local"}, **more}
+
+
+def test_long_conversations_lose_their_oldest_messages() -> None:
+    chat = [_msg("system", 2000), _msg("user", 100, "f"), _msg("assistant", 900, "a"), _msg("user", 1300, "b"),
+            _msg("assistant", 300, "c"), _msg("user", 50, "z")]
+    out = geniex.shape(_config(), {"model": "hex/m", "messages": chat, "max_tokens": 4096})
+    assert [m["content"][0] for m in out["messages"]] == ["x", "f", "c", "z"], [m["content"][0] for m in out["messages"]]
+    used = sum(map(geniex._tokens, out["messages"]))
+    assert used <= geniex.CONTEXT - geniex.OUTPUT_RESERVE and used + out["max_tokens"] < geniex.CONTEXT
+    big = geniex.shape(_config(geniex={"context": 8192}), {"model": "hex/m", "messages": chat, "max_tokens": 4096})
+    assert len(big["messages"]) == len(chat) and big["max_tokens"] <= 4096
+    alone = geniex.shape(_config(), {"model": "hex/m", "messages": [_msg("user", 9000)]})
+    assert len(alone["messages"]) == 1 and alone["max_tokens"] == 1
+
+
+def test_json_replies_are_asked_for_in_the_system_message() -> None:
+    p = {"model": "hex/m", "messages": [{"role": "system", "content": "S"}, {"role": "user", "content": "q"}]}
+    out = geniex.shape(_config(), {**p, "response_format": {"type": "json_object"}, "session_id": "s", "stream": True})
+    assert out["messages"][0]["content"] == f"S\n\n{geniex.JSON_HINT}"
+    assert out["enable_think"] is False and out["stream"] is True and out["temperature"] == 0.8
+    assert "session_id" not in out and "response_format" not in out
+    assert geniex.shape(_config(), p)["messages"][0]["content"] == "S"
+
+
+class _Stub(BaseHTTPRequestHandler):
+    seen: list[dict] = []
+
+    def log_message(self, *a) -> None:
+        pass
+
+    def do_GET(self) -> None:
+        self._send({"data": [{"id": "hex/m:Q4_0"}]})
+
+    def do_POST(self) -> None:
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.seen.append(body)
+        if body.get("stream"):
+            data = b"".join(b"data: " + json.dumps({"choices": [{"delta": {"content": t}}]}).encode() + b"\n\n"
+                            for t in ("he", "llo")) + b"data: [DONE]\n\n"
+            self._raw(data, "text/event-stream")
+        else:
+            self._send({"choices": [{"message": {"content": "hello"}, "finish_reason": "stop"}]})
+
+    def _send(self, obj) -> None:
+        self._raw(json.dumps(obj).encode(), "application/json")
+
+    def _raw(self, data: bytes, kind: str) -> None:
+        self.send_response(200)
+        self.send_header("Content-Type", kind)
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
+
+
+def _served(fn) -> None:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), _Stub)
+    _Stub.seen = []
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        fn(server.server_address[1])
+    finally:
+        server.shutdown()
+        server.server_close()
+
+
+def test_both_transports_send_the_shaped_request() -> None:
+    def go(port: int) -> None:
+        for stream in (True, False):
+            cfg = _config(f"http://127.0.0.1:{port}/v1", use_streaming=stream)
+            text, _ = llm.call_llm(cfg, [{"role": "user", "content": "q"}], "max_output_tokens", json_format=True)
+            assert text == "hello", text
+        assert len(_Stub.seen) == 2 and all(b["enable_think"] is False and b["top_k"] == 40 for b in _Stub.seen)
+        plain = {k: v for k, v in _config(f"http://127.0.0.1:{port}/v1").items() if k != "geniex"}
+        llm.call_llm(plain, [{"role": "user", "content": "q"}], "max_output_tokens", json_format=True)
+        assert "enable_think" not in _Stub.seen[-1] and _Stub.seen[-1]["response_format"]   # npurun: as before
+    _served(go)
+
+
+def test_config_keeps_what_the_user_set() -> None:
+    with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"HEXCLI_HOME": tmp}):
+        first = json.loads(geniex.write_config().read_text(encoding="utf-8"))
+        assert first["context_window_tokens"] == 3696 and first["prewarm_after_turn"] is False
+        first.update(max_agent_steps=9, geniex={"context": 8192}, model="someone/else")
+        geniex.config_path().write_text(json.dumps(first), encoding="utf-8")
+        again = json.loads(geniex.write_config().read_text(encoding="utf-8"))
+        assert again["max_agent_steps"] == 9 and again["context_window_tokens"] == 7792
+        assert again["model"] == geniex.MODEL and again["geniex"] == {"context": 8192, "model": geniex.MODEL}
+
+
+def test_is_up_wants_our_model() -> None:
+    def go(port: int) -> None:
+        with mock.patch.object(geniex, "PORT", port):
+            with mock.patch.dict(os.environ, {"HEX_GENIEX_MODEL": "hex/m"}):
+                assert geniex.is_up() and geniex.load_model() and _Stub.seen[-1]["max_tokens"] == 1
+            assert not geniex.is_up()      # some other GenieX
+    _served(go)
+
+
+def test_stop_ends_only_the_recorded_process() -> None:
+    with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"HEXCLI_HOME": tmp}), \
+            mock.patch.object(geniex.subprocess, "run") as run:
+        geniex.stop()
+        assert not run.called
+        geniex._pid_path().write_text("4242", encoding="utf-8")
+        geniex.stop()
+        cmd = run.call_args[0][0]
+        assert "PID eq 4242" in cmd and "IMAGENAME eq geniex.exe" in cmd and "/IM" not in cmd
+        assert not geniex._pid_path().exists()
+
+
+def test_the_launcher_and_doctor_name_what_is_missing() -> None:
+    with tempfile.TemporaryDirectory() as tmp, \
+            mock.patch.dict(os.environ, {"HEXCLI_HOME": tmp, "HEX_RUNTIME": "geniex"}), \
+            mock.patch.object(launcher, "_hold_window"), \
+            mock.patch.object(launcher, "run_npurun_path", side_effect=AssertionError("npurun started")), \
+            mock.patch.object(sys, "argv", ["hex"]):
+        assert launcher.main() == 1
+        checks = doctor.check_geniex()
+        assert checks[0].status == doctor.FAIL and "not found" in checks[0].detail
+    assert not geniex.selected()
+
+
+def test_the_repl_restarts_geniex() -> None:
+    with mock.patch.object(geniex, "restart", return_value=True) as again:
+        assert repl.restart_backend(_config()) and again.called
+
+
+TESTS = [v for k, v in list(globals().items()) if k.startswith("test_")]
+
+
+def main() -> int:
+    failed = 0
+    for fn in TESTS:
+        try:
+            fn()
+            print(f"  PASS  {fn.__name__}")
+        except Exception:
+            failed += 1
+            print(f"  FAIL  {fn.__name__}")
+            traceback.print_exc()
+    print(f"\n{len(TESTS) - failed}/{len(TESTS)} passed{' ✓' if not failed else ''}")
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

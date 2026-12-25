@@ -181,7 +181,27 @@ def check_npurun() -> list[Check]:
     return checks
 
 
+def check_geniex() -> list[Check]:
+    from . import geniex
+    exe = geniex.find_exe()
+    if not exe.exists():
+        return [Check("GenieX", FAIL, f"not found at {exe}")]
+    have, need = geniex.version(exe), geniex.REQUIRED_GENIEX
+    text = ".".join(map(str, have)) or "unknown version"
+    checks = [Check("GenieX", PASS if have >= need else FAIL, f"{text} at {exe}",
+                    "" if have >= need else f"{'.'.join(map(str, need))} or newer is required.")]
+    found = geniex.model_ok()
+    checks.append(Check("model", PASS if found else FAIL,
+                        geniex.model_name() if found else f"{geniex.model_name()} not under {geniex.data_dir()}"))
+    return checks
+
+
 def check_server(config: dict[str, Any]) -> Check:
+    from . import geniex
+    if config.get("geniex") or geniex.selected():
+        if geniex.is_up():
+            return Check("model server", PASS, f"healthy at 127.0.0.1:{geniex.PORT}")
+        return Check("model server", WARN, f"not responding at 127.0.0.1:{geniex.PORT}", "Launch Hex CLI.")
     base = str(config.get("openai_compatible", {}).get("base_url", ""))
     ln = _launcher()
     if ln is not None and "_npurun_model" not in config:
@@ -238,8 +258,12 @@ def run_doctor(config: dict[str, Any], app_dir: Path | None = None) -> int:
     checks: list[Check] = [check_python()]
     checks += check_packages()
     checks += check_embedding_model()
-    checks += check_qairt()
-    checks += check_npurun()
+    from . import geniex
+    if config.get("geniex") or geniex.selected():
+        checks += check_geniex()
+    else:
+        checks += check_qairt()
+        checks += check_npurun()
     checks.append(check_server(config))
     checks.append(check_ruff())
     checks += check_workspace()

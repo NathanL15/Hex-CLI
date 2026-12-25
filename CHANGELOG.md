@@ -6,6 +6,10 @@ the Hexagon NPU, not single-run anecdotes.
 
 ## Unreleased
 
+- Qwen3.5-4B can run on the NPU through GenieX 0.14 (`HEX_RUNTIME=geniex`).
+  Off by default, and the installer does not fetch it yet. Hex runs its own
+  copy on port 11436 and does itself what npurun does to a request: the JSON
+  reminder, dropping the oldest messages past the budget, the reply cap.
 - `run_code` with a command line runs it as `run_command`, and `search_files`
   with only a file pattern runs as `find_files`. Both calls used to fail.
 - Files saved as UTF-16 (Windows PowerShell's `>`, registry exports) can be

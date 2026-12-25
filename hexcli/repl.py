@@ -247,7 +247,7 @@ def _handle_backend_failure(config: dict[str, Any], reason: str) -> None:
     than making the user leave the session.
     """
     sa.cprint(f"\n  {reason}", sa.C.BRED)
-    if str(config.get("backend")) != "openai" or "_npurun_model" not in config:
+    if str(config.get("backend")) != "openai" or not ("_npurun_model" in config or config.get("geniex")):
         sa.cprint("  Restart it, then try again.", sa.C.DIM)
         return
     answer = ui.ask_line("  Restart the model server? [Y/n] ")
@@ -260,7 +260,11 @@ def _handle_backend_failure(config: dict[str, Any], reason: str) -> None:
 
 
 def restart_backend(config: dict[str, Any]) -> bool:
-    """Stop and respawn the local npurun server. Returns True when healthy."""
+    """Stop and respawn the local model server. Returns True when healthy."""
+    if config.get("geniex"):
+        from . import geniex
+        with sa.Spinner("restarting"):
+            return geniex.restart(config)
     model = str(config.get("_npurun_model") or "")
     bind = sa._backend_url(config).split("//")[-1].split("/")[0]
     if not model or bind.split(":")[0] not in ("127.0.0.1", "localhost"):
@@ -326,7 +330,7 @@ def run_repl(config: dict[str, Any]) -> int:
     # ends. `current_session` is rebound by /new and /resume; the lambda
     # reads the name at call time, so the gauge follows.
     live = statusbar.install(config, lambda: sa.context_fill_percent(current_session, config))
-    npu_model = str(config.get("_npurun_model", "") or "")
+    npu_model = str(config.get("_npurun_model") or (config.get("geniex") or {}).get("model") or "")
     pending_query: str | None = None   # the question of the turn now running (see _reprint)
 
     def _banner() -> None:
@@ -754,7 +758,7 @@ def run_repl(config: dict[str, Any]) -> int:
             clog.turn_end(probe.turn, status="error", message=_last_error_text(locals()))
         except (ConnectionResetError, ConnectionAbortedError):
             ui.error_box(
-                "npurun dropped the stream connection.\n"
+                "The model server dropped the stream connection.\n"
                 "Turn streaming off: /config use_streaming false"
             )
             tel.record_turn(turn, status="error")
