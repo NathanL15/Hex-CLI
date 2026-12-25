@@ -54,6 +54,17 @@ def test_json_replies_are_asked_for_in_the_system_message() -> None:
     assert geniex.shape(_config(), p)["messages"][0]["content"] == "S"
 
 
+def test_the_draft_head_is_used_when_the_config_names_it() -> None:
+    p = {"model": "hex/m", "messages": [{"role": "user", "content": "q"}]}
+    with tempfile.TemporaryDirectory() as tmp:
+        f = Path(tmp) / "head.gguf"
+        cfg = _config(geniex={"draft": str(f), "draft_tokens": 2})
+        assert "spec_type" not in geniex.shape(cfg, p)       # the file is gone: plain decoding
+        f.write_bytes(b"x")
+        out = geniex.shape(cfg, p)
+        assert (out["spec_type"], out["spec_draft_model"], out["spec_n_max"]) == ("draft-mtp", str(f), 2)
+
+
 class _Stub(BaseHTTPRequestHandler):
     seen: list[dict] = []
 
@@ -123,7 +134,7 @@ def test_is_up_wants_our_model() -> None:
     def go(port: int) -> None:
         with mock.patch.object(geniex, "PORT", port):
             with mock.patch.dict(os.environ, {"HEX_GENIEX_MODEL": "hex/m"}):
-                assert geniex.is_up() and geniex.load_model() and _Stub.seen[-1]["max_tokens"] == 1
+                assert geniex.is_up() and geniex.load_model(_config()) and _Stub.seen[-1]["max_tokens"] == 1
             assert not geniex.is_up()      # some other GenieX
     _served(go)
 

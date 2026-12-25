@@ -84,7 +84,18 @@ def shape(config: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
            **SAMPLING, "enable_think": False}   # also: more than nctx would reload the model
     if "stream" in payload:
         out["stream"] = payload["stream"]
+    out.update(_draft(config))
     return out
+
+
+def _draft(config: dict[str, Any]) -> dict[str, Any]:
+    """Speculative decoding with the model's own draft head, when the config
+    names its GGUF (`geniex.draft`). Part of GenieX's model key: a request
+    without these fields would load the model a second time."""
+    g = config.get("geniex") or {}
+    if not g.get("draft") or not Path(g["draft"]).exists():
+        return {}
+    return {"spec_type": "draft-mtp", "spec_draft_model": str(g["draft"]), "spec_n_max": int(g.get("draft_tokens") or 3)}
 
 
 # ── the server ───────────────────────────────────────────────────────────
@@ -203,10 +214,10 @@ def stop() -> None:
     _pid_path().unlink(missing_ok=True)
 
 
-def load_model(timeout: float = 120) -> bool:
+def load_model(config: dict[str, Any], timeout: float = 120) -> bool:
     """GenieX loads the model on the first request; make that request now."""
     body = {"model": model_name(), "messages": [{"role": "user", "content": "hi"}], "max_tokens": 1,
-            "enable_think": False}
+            "enable_think": False, **_draft(config)}
     req = urllib.request.Request(f"{base_url()}/chat/completions", json.dumps(body).encode(),
                                  {"Content-Type": "application/json"})
     try:
@@ -225,6 +236,6 @@ def restart(config: dict[str, Any]) -> bool:
         return False
     for _ in range(30):
         if is_up():
-            return load_model()
+            return load_model(config)
         time.sleep(1)
     return False
