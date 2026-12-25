@@ -30,6 +30,7 @@ import queue
 import re
 import shlex
 import shutil
+import stat
 import subprocess
 import sys
 import threading
@@ -545,7 +546,13 @@ def restore_text(path: Path, text: str) -> None:
         tmp.write_text(text, encoding=_encoding(path), newline="")
     except UnicodeEncodeError:       # the old code page has no such character
         tmp.write_text(text, encoding="utf-8", newline="")
-    tmp.replace(path)
+    try:
+        tmp.replace(path)
+    except PermissionError as exc:
+        tmp.unlink(missing_ok=True)
+        read_only = path.exists() and not path.stat().st_mode & stat.S_IWRITE
+        why = "the file is read-only" if read_only else "another program may have it open"
+        raise PermissionError(f"Access denied: {path} was not changed; {why}.") from exc
 
 
 def _line_ending(path: Path) -> str:

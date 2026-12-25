@@ -6,6 +6,8 @@ the Hexagon NPU, not single-run anecdotes.
 
 ## Unreleased
 
+- A refused write says that the file is read-only, or may be open elsewhere,
+  and leaves no `.tmp` file behind.
 - `search_files` searches a single file when the path is one. It answered
   "No matches" for text that was there.
 - Listing hidden files (`Get-ChildItem -Recurse -Force`), `git.exe` and

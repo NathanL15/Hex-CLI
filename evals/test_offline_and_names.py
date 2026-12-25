@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import sys
 import tempfile
 import traceback
@@ -146,6 +147,23 @@ def test_a_script_policy_is_only_added_when_none_is_set() -> None:
         assert tools._script_policy() == ["-ExecutionPolicy", "RemoteSigned"]
     with mock.patch.object(winreg, "OpenKey"), mock.patch.object(winreg, "QueryValueEx", return_value=("Unrestricted", 1)):
         assert tools._script_policy() == []
+
+
+def test_a_refused_write_says_so_and_leaves_nothing() -> None:
+    def go(root: Path) -> None:
+        f = root / "a.txt"
+        f.write_text("x\n", encoding="utf-8")
+        f.chmod(stat.S_IREAD)
+        for write in (lambda: tools.write_file_tool("a.txt", "y"), lambda: tools.edit_file_tool("a.txt", "x", "y"),
+                      lambda: tools.append_file_tool("a.txt", "y")):
+            try:
+                write()
+                raise AssertionError("written")
+            except PermissionError as exc:
+                assert "read-only" in str(exc) and ".tmp" not in str(exc), exc
+        assert [p.name for p in root.iterdir()] == ["a.txt"] and f.read_text(encoding="utf-8") == "x\n"
+        f.chmod(stat.S_IWRITE)
+    _in_workspace(go)
 
 
 def _turn(online: bool, first: str) -> tuple[str, int]:
