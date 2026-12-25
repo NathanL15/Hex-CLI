@@ -11,11 +11,13 @@ from . import psparse
 
 # Patterns checked in order: first match wins.  Destructive > safe > caution.
 
+_FORCE_RECURSE = r"-force\b[^|&\n]*-recurse\b|-recurse\b[^|&\n]*-force\b"
+
 _DESTRUCTIVE: list[re.Pattern[str]] = [re.compile(p, re.IGNORECASE) for p in [
     r"\bremove-item\b",
     r"(?<![a-z])rm\s",              # rm <args> but not 'strm' etc.
     r"(?<![a-z])del\s",
-    r"(?<![a-z])rd\s",
+    r"(?<![a-z0-9])rd\s",          # not "3rd notes.txt"
     r"\berase\b",
     # Format-Volume / Format-Disk / the DOS `format X:` — not PowerShell's
     # output formatters (Format-List, Format-Table, Format-Wide, Format-Custom,
@@ -31,7 +33,7 @@ _DESTRUCTIVE: list[re.Pattern[str]] = [re.compile(p, re.IGNORECASE) for p in [
     r"\b(stop|restart)-computer\b",
     r"\bdiskpart\b",
     # -Force and -Recurse together — almost always Remove-Item level danger
-    r"-force\b[^|&\n]*-recurse\b|-recurse\b[^|&\n]*-force\b",
+    _FORCE_RECURSE,
     # Invoke-Expression / iex: evaluates arbitrary strings as code
     r"\b(invoke-expression|iex)\b",
 ]]
@@ -134,6 +136,8 @@ def _tier_for_name(name: str) -> str:
 _READERS = frozenset({"get-content", "gc", "type", "cat", "get-childitem", "gci", "ls", "dir", "get-item", "gi",
                       "test-path", "select-string", "sls", "measure-object", "measure", "select-object", "select",
                       "sort-object", "sort", "write-output", "echo", "format-list", "format-table"})
+# `git.exe status` is `git status`. Bare names only: a path may be any program.
+_TOOL_EXE = re.compile(r"(^|[&|;]\s*)(git|python3?|py|node|npm|pip|ruff)\.exe(?=\s|$)", re.IGNORECASE)
 _QUOTED = re.compile(r"'[^']*'|\"[^\"$`]*\"")
 
 
@@ -152,14 +156,14 @@ def classify_command(cmd: str) -> str:
     result can only ever be MORE severe than the text verdict: when the
     parser is unavailable this is exactly the behaviour it always had.
     """
-    s = cmd.strip()
+    s = _TOOL_EXE.sub(r"\1\2", cmd.strip())
     verdict = _classify_text(s)
     facts = psparse.facts(s)
     if not facts.ok:
         return verdict
     if (verdict == "destructive" and facts.names and not facts.nonliteral
             and all(name.lower() in _READERS for name in facts.names)
-            and not any(p.search(_QUOTED.sub("''", s)) for p in _DESTRUCTIVE)):
+            and not any(p.search(_QUOTED.sub("''", s)) for p in _DESTRUCTIVE if p.pattern != _FORCE_RECURSE)):
         verdict = "sensitive" if any(p.search(s) for p in _SENSITIVE) else "caution"
     for name in facts.names:
         verdict = _worse(verdict, _tier_for_name(name))

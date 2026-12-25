@@ -13,11 +13,12 @@ import sys
 import tempfile
 import traceback
 from pathlib import Path
+from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import hexcli.agent as sa  # noqa: E402
-from hexcli import network, tools  # noqa: E402
+from hexcli import network, safety, tools  # noqa: E402
 from hexcli.safety import classify_command  # noqa: E402
 
 
@@ -116,6 +117,35 @@ def test_a_call_with_a_siblings_arguments_reaches_that_tool() -> None:
     assert name("run_code", {}) == "run_code"
     assert name("search_files", {"glob": "*.txt", "path": "."}) == "find_files"
     assert name("search_files", {"glob": "*.txt", "pattern": "tea"}) == "search_files"
+
+
+def test_search_in_one_file() -> None:
+    def go(root: Path) -> None:
+        (root / "a.txt").write_text("tea\nmilk\n", encoding="utf-8")
+        (root / "b.txt").write_text("milk\n", encoding="utf-8")
+        text = tools.search_files_tool("milk", "a.txt", "", 500)
+        assert "a.txt:2: milk" in text and "b.txt" not in text, text
+        assert tools.search_files_tool("rum", "a.txt", "", 500) == "No matches for 'rum'"
+    _in_workspace(go)
+
+
+def test_listing_hidden_files_is_not_deleting() -> None:
+    for cmd in ("Get-ChildItem -Recurse -Force", "gci -Force -Recurse -Filter *.py | Measure-Object",
+                "Get-Content 3rd notes.txt", "git.exe status", "python.exe a.py"):
+        assert safety.classify_command(cmd) in ("safe", "caution"), cmd
+    for cmd in ("Remove-Item x -Recurse -Force", "Get-ChildItem -Recurse -Force | Remove-Item", "rd /s x",
+                "gci -r -Force -Recurse | % { ri $_ }", "git.exe clean -fd", "Copy-Item a b -Recurse -Force"):
+        assert safety.classify_command(cmd) == "destructive", cmd
+    for cmd in ("calc.exe", r"C:\\tmp\\python.exe a.py", r".\\git.exe status"):
+        assert safety.classify_command(cmd) == "sensitive", cmd
+
+
+def test_a_script_policy_is_only_added_when_none_is_set() -> None:
+    import winreg
+    with mock.patch.object(winreg, "OpenKey", side_effect=OSError):
+        assert tools._script_policy() == ["-ExecutionPolicy", "RemoteSigned"]
+    with mock.patch.object(winreg, "OpenKey"), mock.patch.object(winreg, "QueryValueEx", return_value=("Unrestricted", 1)):
+        assert tools._script_policy() == []
 
 
 def _turn(online: bool, first: str) -> tuple[str, int]:

@@ -6,6 +6,11 @@ the Hexagon NPU, not single-run anecdotes.
 
 ## Unreleased
 
+- `search_files` searches a single file when the path is one. It answered
+  "No matches" for text that was there.
+- Listing hidden files (`Get-ChildItem -Recurse -Force`), `git.exe` and
+  `python.exe` no longer ask for confirmation.
+- `run_code` can run a `.ps1` file on a Windows that has no script policy set.
 - `run_code` with a command line runs it as `run_command`, and `search_files`
   with only a file pattern runs as `find_files`. Both calls used to fail.
 - Files saved as UTF-16 (Windows PowerShell's `>`, registry exports) can be
