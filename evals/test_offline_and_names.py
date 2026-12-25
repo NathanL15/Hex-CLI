@@ -166,6 +166,20 @@ def test_a_refused_write_says_so_and_leaves_nothing() -> None:
     _in_workspace(go)
 
 
+def test_program_output_has_no_colour_codes() -> None:
+    assert tools.plain("\x1b[31;1mno\x1b[0m \x1b]8;;http://a\x07link\x1b]8;;\x07 [31m") == "no link [31m"
+
+    def go(root: Path) -> None:
+        (root / "a.py").write_text("print('\\x1b[32mgreen\\x1b[0m')", encoding="utf-8")
+        shell = tools.detect_shell("")
+        for command in ("Get-Item a.py | Select-Object Name, Length", "Get-Item nope.txt", "python a.py"):
+            out = tools.run_command_tool(command, shell, 2000)
+            assert "\x1b" not in out and "Exit code" in out, out
+        out = tools.run_code_tool("a.py", [], 10, shell, 2000)
+        assert "green" in out and "\x1b" not in out, out
+    _in_workspace(go)
+
+
 def _turn(online: bool, first: str) -> tuple[str, int]:
     replies = [json.dumps({"action": "finish", "message": m}) for m in (first, "Second answer.")]
     calls = []

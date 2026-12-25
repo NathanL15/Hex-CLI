@@ -6,6 +6,10 @@ the Hexagon NPU, not single-run anecdotes.
 
 ## Unreleased
 
+- Colour codes are removed from command output before the model reads it.
+  PowerShell writes them around table headings and errors. In 565 benchmark
+  runs a third of command results had them, and they were a quarter of that
+  text.
 - A refused write says that the file is read-only, or may be open elsewhere,
   and leaves no `.tmp` file behind.
 - `search_files` searches a single file when the path is one. It answered

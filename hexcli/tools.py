@@ -180,6 +180,15 @@ def guard_mutation(path: Path, op: str, config: dict[str, Any] | None) -> None:
 # Shell + file tools
 # ---------------------------------------------------------------------------
 
+_TERMINAL_CODES = re.compile(r"\x1b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\)|[@-Z\\^_])")
+
+
+def plain(text: str) -> str:
+    """Program output without colour and cursor codes. PowerShell writes them
+    around every table heading and error even into a pipe."""
+    return _TERMINAL_CODES.sub("", text) if "\x1b" in text else text
+
+
 def detect_shell(shell_hint: str) -> str:
     if shell_hint:
         return shell_hint
@@ -214,7 +223,7 @@ def run_command_tool(
     def reader() -> None:
         assert process.stdout is not None
         for line in iter(process.stdout.readline, ""):
-            out_q.put(line)
+            out_q.put(plain(line))
         process.stdout.close()
 
     t = threading.Thread(target=reader, daemon=True)
@@ -764,7 +773,7 @@ def _verify_powershell_syntax(path: Path, shell_exe: str) -> tuple[bool, str]:
         return True, f"OK: skipped (could not run PowerShell parser: {exc})"
     if result.returncode == 0:
         return True, "OK: no syntax errors"
-    return False, f"FAIL: {result.stdout.strip() or result.stderr.strip()}"
+    return False, f"FAIL: {plain(result.stdout).strip() or plain(result.stderr).strip()}"
 
 
 def _verify_node_syntax(path: Path) -> tuple[bool, str]:
@@ -1184,8 +1193,8 @@ def run_code_tool(
     except subprocess.TimeoutExpired:
         proc.kill()
         stdout, stderr = proc.communicate()
-        out = trim_tool_output(stdout, output_limit)
-        err = trim_tool_output(stderr, output_limit)
+        out = trim_tool_output(plain(stdout), output_limit)
+        err = trim_tool_output(plain(stderr), output_limit)
         ui.tool_event("run", f"{path}  (TIMEOUT after {timeout}s)")
         if _offered():
             return (f"Started {shown} in a new window, where the user can use it. "
@@ -1197,8 +1206,8 @@ def run_code_tool(
             f"[stdout]\n{out or '(empty)'}\n\n"
             f"[stderr]\n{err or '(empty)'}"
         )
-    out = trim_tool_output(stdout, output_limit)
-    err = trim_tool_output(stderr, output_limit)
+    out = trim_tool_output(plain(stdout), output_limit)
+    err = trim_tool_output(plain(stderr), output_limit)
     ui.tool_event("run", f"{path}  (exit {proc.returncode})")
     note = ""
     if "EOFError" in stderr:
