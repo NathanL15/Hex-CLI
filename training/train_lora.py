@@ -167,13 +167,14 @@ def main() -> int:
             wt[k] = w
         ids, mask, lab, wt = ids.cuda(), mask.cuda(), lab.cuda(), wt.cuda()
         with torch.autocast("cuda", dtype=torch.bfloat16):
-            # scores only where some row has a target: the whole prompt's would need 12 GB
-            at = (lab[:, 1:] != -100).any(0).nonzero().squeeze(1)
-            logits = model(input_ids=ids, attention_mask=mask, logits_to_keep=at).logits
-        lab = lab[:, 1:][:, at]
-        flat = torch.nn.functional.cross_entropy(logits.float().transpose(1, 2), lab, reduction="none")
-        keep = (lab != -100).float() * wt[:, None]
-        return (flat * keep).sum(), keep.sum()
+            # score the target tokens and nothing else: all positions would need tens of GB
+            net = model.get_base_model()
+            hidden = net.model(input_ids=ids, attention_mask=mask).last_hidden_state[:, :-1]
+            lab, keep = lab[:, 1:], lab[:, 1:] != -100
+            logits = net.lm_head(hidden[keep])
+        flat = torch.nn.functional.cross_entropy(logits.float(), lab[keep], reduction="none")
+        w = wt[:, None].expand_as(keep)[keep]
+        return (flat * w).sum(), w.sum()
 
     @torch.no_grad()
     def dev_loss():
