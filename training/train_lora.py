@@ -28,20 +28,25 @@ HINT = ("You must respond with valid JSON only. Do not include explanations, pro
 END = "<|im_end|>"
 
 
-def render(messages: list[dict[str, str]]) -> str:
+NO_THINK = "<think>\n\n</think>\n\n"   # how Qwen3.5's template opens a reply with thinking off
+
+
+def render(messages: list[dict[str, str]], opening: str = "") -> str:
     """npurun's transcript: the bundle's chat template with the JSON hint
     appended to the system message."""
     parts = []
     for i, m in enumerate(messages):
         text = m["content"] + (f"\n\n{HINT}" if i == 0 and m["role"] == "system" else "")
+        if opening:   # Qwen3.5's template trims every message, Qwen3's does not
+            text = text.strip()
         parts.append(f"<|im_start|>{m['role']}\n{text}{END}\n")
-    return "".join(parts) + "<|im_start|>assistant\n"
+    return "".join(parts) + "<|im_start|>assistant\n" + opening
 
 
-def encode(rows, tok, max_len):
+def encode(rows, tok, max_len, opening=""):
     out, long = [], 0
     for r in rows:
-        prompt = tok(render(r["messages"]), add_special_tokens=False)["input_ids"]
+        prompt = tok(render(r["messages"], opening), add_special_tokens=False)["input_ids"]
         target = tok(r["completion"] + END, add_special_tokens=False)["input_ids"]
         if len(prompt) + len(target) > max_len:
             long += 1
@@ -56,6 +61,40 @@ def batches(data, size, rng):
     groups = [order[i:i + size] for i in range(0, len(order), size)]
     rng.shuffle(groups)
     return groups
+
+
+def save_merged(model, base, out):
+    """The published checkpoint with the tuned tensors written over it, everything else untouched.
+
+    A re-save by transformers 5 is not safe to ship: it moves rope_theta where the NPU export's
+    transformers 4.51 does not look (it would build the model with 10,000, not 5,000,000), and it drops
+    Qwen3.5's vision and draft layers, which converters expect."""
+    from huggingface_hub import snapshot_download
+    from safetensors.torch import load_file, save_file
+    src = Path(base) if Path(base).exists() else Path(snapshot_download(base))
+    new = model.state_dict()
+    out.mkdir(parents=True, exist_ok=True)
+    changed, seen = 0, set()
+    for f in src.iterdir():
+        if not f.is_file():
+            continue
+        if f.suffix != ".safetensors":
+            shutil.copy(f.resolve(), out / f.name)
+            continue
+        shard = load_file(f)
+        for k in shard:
+            name = k.replace("model.language_model.", "model.", 1)
+            if name in new:
+                if new[name].shape != shard[k].shape:
+                    raise ValueError(f"{k}: {tuple(shard[k].shape)} in the base, {tuple(new[name].shape)} tuned")
+                seen.add(name)
+                t = new[name].to(shard[k].dtype).cpu().contiguous()
+                changed += not t.equal(shard[k])
+                shard[k] = t
+        save_file(shard, out / f.name, metadata={"format": "pt"})
+    if missing := [k for k in new if k not in seen and not (k == "lm_head.weight" and model.config.tie_word_embeddings)]:
+        raise ValueError(f"tuned tensors with no place in the base: {missing[:5]}")
+    print(f"{changed} of {len(seen)} tensors changed")
 
 
 def main() -> int:
@@ -80,12 +119,13 @@ def main() -> int:
     torch.manual_seed(args.seed)
     rng = random.Random(args.seed)
     tok = AutoTokenizer.from_pretrained(args.base)
+    opening = NO_THINK if "enable_thinking" in (tok.chat_template or "") else ""
     rows = [json.loads(x) for p in args.data for x in Path(p).read_text(encoding="utf-8").splitlines() if x.strip()]
     fams = sorted({r.get("family") or r["task"] for r in rows})
     rng.shuffle(fams)
     held = set(fams[:int(len(fams) * args.dev)])
-    train, long = encode([r for r in rows if (r.get("family") or r["task"]) not in held], tok, args.max_len)
-    dev, _ = encode([r for r in rows if (r.get("family") or r["task"]) in held], tok, args.max_len)
+    train, long = encode([r for r in rows if (r.get("family") or r["task"]) not in held], tok, args.max_len, opening)
+    dev, _ = encode([r for r in rows if (r.get("family") or r["task"]) in held], tok, args.max_len, opening)
     print(f"{len(rows)} examples, {len(train)} train, {len(dev)} dev, {long} too long; "
           f"{sum(len(x[0]) - x[1] for x in train)} target tokens")
     if args.dry_run:
@@ -98,7 +138,8 @@ def main() -> int:
     model.config.use_cache = False
     model.gradient_checkpointing_enable()
     model.enable_input_require_grads()
-    targets = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
+    targets = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj",
+               "in_proj_qkv", "in_proj_z", "out_proj"]   # the last three: Qwen3.5's linear-attention layers
     model = get_peft_model(model, LoraConfig(r=args.rank, lora_alpha=args.rank, lora_dropout=0.0,
                                              target_modules=targets, task_type="CAUSAL_LM"))
     model.print_trainable_parameters()
@@ -178,17 +219,7 @@ def main() -> int:
                 print("loss is not finite", file=sys.stderr)
                 return 1
 
-    merged = model.merge_and_unload().to(torch.bfloat16)
-    merged.config.use_cache = True
-    merged.save_pretrained(out / "merged")
-    from huggingface_hub import snapshot_download
-    src = Path(args.base) if Path(args.base).exists() else Path(snapshot_download(
-        args.base, allow_patterns=["*token*", "*.txt", "*.jinja", "*config.json"]))
-    # Tokenizer and config exactly as published. transformers 5 saves rope_theta under rope_parameters,
-    # which the NPU export's transformers 4.51 ignores: it would build the model with 10,000, not 5,000,000.
-    for f in src.iterdir():
-        if f.is_file() and ("token" in f.name or f.suffix in (".txt", ".jinja") or f.name in ("config.json", "generation_config.json")):
-            shutil.copy(f.resolve(), out / "merged" / f.name)
+    save_merged(model.merge_and_unload().to(torch.bfloat16), args.base, out / "merged")
     print("saved", out / "merged")
     return 0
 
