@@ -1,0 +1,192 @@
+#!/usr/bin/env python3
+"""training/train_lora.py: LoRA on collected examples, then merge.
+
+Runs on a Linux GPU box, not on the laptop. Input is collect.py's JSONL
+(one model call per line: messages and the completion). Each prompt goes
+through the same steps npurun applies before the model sees it, so training
+and serving agree token for token. The loss covers the completion only.
+
+    python training/train_lora.py --data train.jsonl --base Qwen/Qwen3-4B-Instruct-2507 \
+        --out runs/sft1 --seed 1
+
+Writes <out>/merged (bf16 weights with the original tokenizer files) and
+<out>/log.jsonl. Needs torch, transformers and peft.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import random
+import shutil
+import sys
+import time
+from pathlib import Path
+
+HINT = ("You must respond with valid JSON only. Do not include explanations, prose, code fences, "
+        "or markdown \u2014 output only the raw JSON object.")
+END = "<|im_end|>"
+
+
+def render(messages: list[dict[str, str]]) -> str:
+    """npurun's transcript: the bundle's chat template with the JSON hint
+    appended to the system message."""
+    parts = []
+    for i, m in enumerate(messages):
+        text = m["content"] + (f"\n\n{HINT}" if i == 0 and m["role"] == "system" else "")
+        parts.append(f"<|im_start|>{m['role']}\n{text}{END}\n")
+    return "".join(parts) + "<|im_start|>assistant\n"
+
+
+def encode(rows, tok, max_len):
+    out, long = [], 0
+    for r in rows:
+        prompt = tok(render(r["messages"]), add_special_tokens=False)["input_ids"]
+        target = tok(r["completion"] + END, add_special_tokens=False)["input_ids"]
+        if len(prompt) + len(target) > max_len:
+            long += 1
+            continue
+        out.append((prompt + target, len(prompt), float(r.get("weight", 1.0))))
+    return out, long
+
+
+def batches(data, size, rng):
+    """Batches of similar length, in random order: little padding, no packing."""
+    order = sorted(range(len(data)), key=lambda i: len(data[i][0]) + rng.random() * 64)
+    groups = [order[i:i + size] for i in range(0, len(order), size)]
+    rng.shuffle(groups)
+    return groups
+
+
+def main() -> int:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--data", required=True, nargs="+")
+    ap.add_argument("--base", required=True)
+    ap.add_argument("--out", required=True)
+    ap.add_argument("--rank", type=int, default=64)
+    ap.add_argument("--lr", type=float, default=1e-4)
+    ap.add_argument("--epochs", type=float, default=2)
+    ap.add_argument("--batch", type=int, default=16)
+    ap.add_argument("--micro", type=int, default=8)
+    ap.add_argument("--max-len", type=int, default=4096)
+    ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--dev", type=float, default=0.04, help="share of task families held back for the dev loss")
+    ap.add_argument("--dry-run", action="store_true", help="encode the data, print one example and stop")
+    args = ap.parse_args()
+
+    import torch
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+    random.seed(args.seed)
+    torch.manual_seed(args.seed)
+    rng = random.Random(args.seed)
+    tok = AutoTokenizer.from_pretrained(args.base)
+    rows = [json.loads(x) for p in args.data for x in Path(p).read_text(encoding="utf-8").splitlines() if x.strip()]
+    fams = sorted({r.get("family") or r["task"] for r in rows})
+    rng.shuffle(fams)
+    held = set(fams[:int(len(fams) * args.dev)])
+    train, long = encode([r for r in rows if (r.get("family") or r["task"]) not in held], tok, args.max_len)
+    dev, _ = encode([r for r in rows if (r.get("family") or r["task"]) in held], tok, args.max_len)
+    print(f"{len(rows)} examples, {len(train)} train, {len(dev)} dev, {long} too long; "
+          f"{sum(len(x[0]) - x[1] for x in train)} target tokens")
+    if args.dry_run:
+        ids, n, _w = train[0]
+        print(tok.decode(ids[max(0, n - 200):n]), "\n>>>", tok.decode(ids[n:]))
+        return 0
+
+    from peft import LoraConfig, get_peft_model
+    model = AutoModelForCausalLM.from_pretrained(args.base, dtype=torch.bfloat16, attn_implementation="sdpa").cuda()
+    model.config.use_cache = False
+    model.gradient_checkpointing_enable()
+    model.enable_input_require_grads()
+    targets = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
+    model = get_peft_model(model, LoraConfig(r=args.rank, lora_alpha=args.rank, lora_dropout=0.0,
+                                             target_modules=targets, task_type="CAUSAL_LM"))
+    model.print_trainable_parameters()
+    params = [p for p in model.parameters() if p.requires_grad]
+    for p in params:
+        p.data = p.data.float()
+    opt = torch.optim.AdamW(params, lr=args.lr, weight_decay=0.0, fused=True)
+    per_epoch = math.ceil(len(train) / args.batch)
+    total = max(1, int(per_epoch * args.epochs))
+    warm = max(1, int(0.04 * total))
+    sched = torch.optim.lr_scheduler.LambdaLR(
+        opt, lambda s: min((s + 1) / warm, 0.5 * (1 + math.cos(math.pi * min(1.0, s / total)))))
+
+    def loss_of(group, data):
+        n = max(len(data[i][0]) for i in group)
+        ids = torch.full((len(group), n), tok.pad_token_id)
+        mask = torch.zeros_like(ids)
+        lab = torch.full_like(ids, -100)
+        wt = torch.zeros(len(group))
+        for k, i in enumerate(group):
+            x, p, w = data[i]
+            ids[k, :len(x)] = torch.tensor(x)
+            mask[k, :len(x)] = 1
+            lab[k, p:len(x)] = torch.tensor(x[p:])
+            wt[k] = w
+        ids, mask, lab, wt = ids.cuda(), mask.cuda(), lab.cuda(), wt.cuda()
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            logits = model(input_ids=ids, attention_mask=mask).logits[:, :-1]
+        flat = torch.nn.functional.cross_entropy(logits.float().transpose(1, 2), lab[:, 1:], reduction="none")
+        keep = (lab[:, 1:] != -100).float() * wt[:, None]
+        return (flat * keep).sum(), keep.sum()
+
+    @torch.no_grad()
+    def dev_loss():
+        if not dev:
+            return None
+        model.eval()
+        s = c = 0.0
+        for g in batches(dev, args.micro, random.Random(0)):
+            a, b = loss_of(g, dev)
+            s, c = s + a.item(), c + b.item()
+        model.train()
+        return round(s / c, 4)
+
+    out = Path(args.out)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "args.json").write_text(json.dumps(vars(args), indent=2), encoding="utf-8")
+    log = (out / "log.jsonl").open("w", encoding="utf-8")
+    step, t0 = 0, time.time()
+    print("dev loss before", dev_loss(), flush=True)
+    while step < total:
+        for group in batches(train, args.batch, rng):
+            if step >= total:
+                break
+            tokens = sum(len(train[i][0]) - train[i][1] for i in group)
+            acc = 0.0
+            for j in range(0, len(group), args.micro):
+                s, _c = loss_of(group[j:j + args.micro], train)
+                (s / tokens).backward()
+                acc += s.item() / tokens
+            norm = torch.nn.utils.clip_grad_norm_(params, 1.0).item()
+            opt.step()
+            sched.step()
+            opt.zero_grad(set_to_none=True)
+            step += 1
+            row = {"step": step, "loss": round(acc, 4), "norm": round(norm, 3), "s": round(time.time() - t0)}
+            if step % max(1, total // 6) == 0 or step == total:
+                row["dev"] = dev_loss()
+            log.write(json.dumps(row) + "\n")
+            log.flush()
+            if step % 10 == 0 or "dev" in row:
+                print(f"{step}/{total}", row, flush=True)
+            if not math.isfinite(acc):
+                print("loss is not finite", file=sys.stderr)
+                return 1
+
+    merged = model.merge_and_unload().to(torch.bfloat16)
+    merged.config.use_cache = True
+    merged.save_pretrained(out / "merged")
+    from huggingface_hub import snapshot_download
+    src = Path(args.base) if Path(args.base).exists() else Path(snapshot_download(
+        args.base, allow_patterns=["*token*", "*.txt", "*.jinja", "generation_config.json"]))
+    for f in src.iterdir():   # the tokenizer exactly as published, not a re-save
+        if f.is_file() and ("token" in f.name or f.suffix in (".txt", ".jinja") or f.name == "generation_config.json"):
+            shutil.copy(f.resolve(), out / "merged" / f.name)
+    print("saved", out / "merged")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

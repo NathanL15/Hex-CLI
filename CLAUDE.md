@@ -46,8 +46,7 @@ Hard numbers that shape every decision:
 | Thing | Location |
 |---|---|
 | Canonical clone | `C:\Users\Natha\Documents\GitHub\Hex-CLI` (origin `NathanL15/Hex-CLI`, branch `main`) |
-| Old clone (stale, do not develop here) | `C:\Users\Natha\local-shell-ai` (at 2.2.0) |
-| npurun fork source | `C:\Users\Natha\local-shell-ai\npurun`, branch `hexcli-fork`; remotes `origin` = bpbonker/npurun (upstream), `fork` = NathanL15/npurun (releases live here) |
+| npurun fork source | GitHub `NathanL15/npurun`, branch `hexcli-fork` (no local clone; upstream is bpbonker/npurun). It ignores the request's `temperature`: sampling comes from each bundle's `genie_config.json` (shipped: temp 0.8, top-k 40, top-p 0.95) |
 | Production npurun binary | `~/.cargo/bin/npurun.exe` (0.2.3 = the pin). `~/.shellai/bin/npurun-arm64.exe` is where `--update` puts a download (a checkout's `npurun-arm64.exe` is still found); currently absent |
 | QAIRT SDKs | `C:\Qualcomm\AIStack\QAIRT_2.47.0` and `QAIRT_2.50.0`. Launcher picks the newest valid one; 2.50 enables Rewind |
 | Model bundle | `%LOCALAPPDATA%\npurun\models\qwen3-4b-instruct-2507` (also `-8k` and `qwen3-8b`, both rejected) |
