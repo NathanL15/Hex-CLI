@@ -1485,7 +1485,7 @@ def _run_autopilot_turn(
                 snap_key = str(resolve_path(tool_path))
                 if snap_key not in _turn_snapshots:
                     p = Path(snap_key)
-                    _turn_snapshots[snap_key] = p.read_text(encoding="utf-8") if p.exists() else None
+                    _turn_snapshots[snap_key] = tools.snapshot_text(p) if p.exists() else None
             except Exception:
                 pass
 

@@ -468,9 +468,7 @@ def edit_file_tool(path_text: str, old_string: str, new_string: str) -> str:
                 new_content, new_string = decoded_content, candidate
                 tier = "unescaped" if decoded_tier == "exact" else f"{decoded_tier} match, unescaped"
                 break
-    tmp = path.parent / (path.name + ".tmp")
-    tmp.write_text(new_content, encoding="utf-8")
-    tmp.replace(path)
+    _write_text(path, new_content)
     delta = new_string.count("\n") - old_string.count("\n")
     # The tier is UI-only (arm logs read it); the model sees "Edited <path>".
     suffix = ("" if tier == "exact" else f", {tier}" if "unescaped" in tier
@@ -499,6 +497,39 @@ def _not_found_with_content(path: Path, content: str) -> str:
     )
 
 
+def snapshot_text(path: Path) -> str:
+    """The file's text with its line endings as they are on disk, for /undo."""
+    with path.open(encoding="utf-8", newline="") as fh:
+        return fh.read()
+
+
+def restore_text(path: Path, text: str) -> None:
+    """Write `text` exactly as given, replacing the file in one step."""
+    tmp = path.parent / (path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8", newline="")
+    tmp.replace(path)
+
+
+def _line_ending(path: Path) -> str:
+    """The ending most lines of the file use. A new file gets LF, except a
+    batch file: cmd.exe can miss a label when the lines end in LF alone."""
+    if path.exists():
+        raw = path.read_bytes()
+        crlf = raw.count(b"\r\n")
+        if raw.count(b"\n"):
+            return "\r\n" if crlf * 2 > raw.count(b"\n") else "\n"
+    return "\r\n" if path.suffix.lower() in (".bat", ".cmd") else "\n"
+
+
+def _write_text(path: Path, content: str) -> None:
+    """Write the file in the line endings it already has. Text mode would
+    turn every LF into CRLF here, and git would show the whole file changed."""
+    ending = _line_ending(path)
+    if ending == "\r\n" or path.exists():
+        content = content.replace("\r\n", "\n").replace("\n", ending)
+    restore_text(path, content)
+
+
 def write_file_tool(path_text: str, content: str) -> str:
     from . import editing as p2
 
@@ -509,9 +540,7 @@ def write_file_tool(path_text: str, content: str) -> str:
     if p2.looks_double_escaped(content):
         content = p2.unescape_body(content, str(path))
         note = ", unescaped"
-    tmp = path.parent / (path.name + ".tmp")
-    tmp.write_text(content, encoding="utf-8")
-    tmp.replace(path)
+    _write_text(path, content)
     ui.tool_event("write", f"{path}  ({len(content)} chars{note})")
     return f"Wrote {path}"
 
@@ -521,9 +550,7 @@ def append_file_tool(path_text: str, content: str) -> str:
     guard_mutation(path, "append_file", _active_config())
     path.parent.mkdir(parents=True, exist_ok=True)
     existing = path.read_text(encoding="utf-8") if path.exists() else ""
-    tmp = path.parent / (path.name + ".tmp")
-    tmp.write_text(existing + content, encoding="utf-8")
-    tmp.replace(path)
+    _write_text(path, existing + content)
     ui.tool_event("append", f"{path}  ({len(content)} chars)")
     return f"Appended to {path}"
 

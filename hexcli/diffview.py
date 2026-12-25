@@ -30,6 +30,7 @@ def render_diff(before: str | None, after: str, path: str,
             out.append(_dim(f"  … {len(lines) - max_lines} more lines", color))
         return "\n".join(out)
 
+    before = before.replace("\r\n", "\n")   # snapshots keep the file's own line endings
     if before == after:
         return _dim(f"  {path}: no change", color)
 

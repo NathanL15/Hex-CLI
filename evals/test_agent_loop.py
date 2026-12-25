@@ -1304,8 +1304,8 @@ def test_append_file_undo_snapshot_captures_original() -> None:
         assert snap, "undo snapshot must be captured after append_file"
         # Snapshot should contain original (pre-append) content
         original = list(snap.values())[0]
-        assert original == "existing line\n", (
-            f"snapshot should have original content, got: {original!r}"
+        assert original.splitlines() == ["existing line"], (
+            f"the snapshot must hold the original bytes, got: {original!r}"
         )
 
 

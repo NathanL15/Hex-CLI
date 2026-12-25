@@ -677,9 +677,7 @@ def run_repl(config: dict[str, Any]) -> int:
                                     p.unlink()
                                 restored.append(f"deleted {p.name}")
                             else:
-                                tmp_p = p.parent / (p.name + ".tmp")
-                                tmp_p.write_text(original, encoding="utf-8")
-                                tmp_p.replace(p)
+                                sa.tools.restore_text(p, original)
                                 restored.append(p.name)
                         except Exception as exc:
                             failed.append(f"{Path(path_str).name}: {exc}")
