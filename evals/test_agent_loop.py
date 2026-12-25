@@ -253,6 +253,36 @@ def test_error_loop_detection_stops_agent() -> None:
     assert isinstance(result, str), "agent must return a string after error-loop detection"
 
 
+def test_three_edits_to_one_file_are_not_a_loop() -> None:
+    """Every edit_file on one path returns the same "Edited <path>". The
+    detector compared only that, so the third correct edit ended the turn."""
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "blend.py"
+        path.write_text("a = 1\nb = 2\nc = 3\nd = 4\n", encoding="utf-8")
+        edits = [json.dumps({"action": "edit_file", "args": {
+            "path": str(path), "old_string": f"{n} = {i}", "new_string": f"{n} = {i}0"}})
+            for i, n in enumerate("abcd", 1)]
+        sa.set_mock_responses(edits + ['{"action":"finish","message":"All four changed."}'] * 3)
+        result = sa.run_autopilot(_CFG, [], "multiply every value by ten", _SHELL)
+        assert path.read_text(encoding="utf-8").split() == "a = 10 b = 20 c = 30 d = 40".split()
+    assert result == "All four changed.", result
+
+
+def test_files_with_the_same_contents_are_not_a_loop() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        reads = []
+        for name in "abcd":
+            (Path(tmp) / f"{name}.csv").write_text("depot,0\n", encoding="utf-8")
+            reads.append(json.dumps({"action": "read_file", "args": {"path": str(Path(tmp) / f"{name}.csv")}}))
+        sa.set_mock_responses(reads + ['{"action":"finish","message":"All the same."}'] * 3)
+        assert sa.run_autopilot(_CFG, [], "are these files the same", _SHELL) == "All the same."
+
+
+def test_finish_message_nested_in_args_is_the_answer() -> None:
+    got = sa.parse_agent_action('{"action":"finish","args":{"message":"The honey sign is wrong."}}')
+    assert got == {"action": "finish", "message": "The honey sign is wrong."}, got
+
+
 def test_error_loop_requires_identical_outputs() -> None:
     """If tool outputs differ, the loop must NOT fire early."""
     counter: list[int] = [0]
@@ -2167,6 +2197,9 @@ TESTS = [
     test_undo_snapshot_captured_for_edit,
     test_undo_snapshot_captured_for_write_new_file,
     test_error_loop_detection_stops_agent,
+    test_three_edits_to_one_file_are_not_a_loop,
+    test_files_with_the_same_contents_are_not_a_loop,
+    test_finish_message_nested_in_args_is_the_answer,
     test_error_loop_requires_identical_outputs,
     test_safety_gate_blocks_destructive_with_confirm_true,
     test_safety_gate_allows_destructive_when_confirmed,

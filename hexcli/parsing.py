@@ -324,7 +324,9 @@ def parse_agent_action(raw_text: str) -> dict[str, Any]:
             tool = str(parsed.get("tool", "")).strip()
             return {"action": "tool", "tool": tool, "args": args}
         if action == "finish":
-            return {"action": "finish", "message": str(parsed.get("message") or "").strip()}
+            # Some replies nest the message the way tool arguments are nested.
+            message = parsed.get("message") or args.get("message") or ""
+            return {"action": "finish", "message": str(message).strip()}
 
         tool = str(parsed.get("tool", "")).strip()
         if tool in TOOL_NAMES:

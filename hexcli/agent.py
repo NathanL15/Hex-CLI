@@ -1552,13 +1552,18 @@ def _run_autopilot_turn(
                            "run_command"} and not _is_error:
             _unverified_mutation = False
         # Error-loop detection. Two trips (V2_PLAN §5.3):
-        #   (a) 3 identical (tool, output) pairs — the original detector;
+        #   (a) 3 identical (tool, output) pairs — the original detector. For a
+        #       call that worked the arguments must match too: three edits to
+        #       one file all report "Edited <path>", and that is progress;
         #   (b) 3 consecutive FAILURES of the same tool on the same target,
         #       even when the error text varies. The v1.7 audit's 9-edit retry
         #       spiral never tripped (a) because each attempt failed slightly
         #       differently — same wrong edit, different closest-match report.
+        _loop_args = action.get("args", {}) or {}
         _loop_tracker.append(
-            (tool_name, _loop_target(action.get("args", {}) or {}), _is_error, tool_output))
+            (tool_name, _loop_target(_loop_args), _is_error,
+             tool_output if _is_error or tool_status == "error"
+             else (json.dumps(_loop_args, sort_keys=True, default=str), tool_output)))
         if len(_loop_tracker) > 3:
             _loop_tracker.pop(0)
         _identical_trip = (len(_loop_tracker) == 3
