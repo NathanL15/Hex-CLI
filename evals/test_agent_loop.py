@@ -278,6 +278,65 @@ def test_files_with_the_same_contents_are_not_a_loop() -> None:
         assert sa.run_autopilot(_CFG, [], "are these files the same", _SHELL) == "All the same."
 
 
+def _hive_turn(cfg: dict[str, Any], replies: list[str], folder: dict[str, str]) -> tuple[str, list[str]]:
+    """One turn in a folder with these files: the answer and what the model was sent."""
+    with tempfile.TemporaryDirectory() as tmp:
+        for name, text in folder.items():
+            (Path(tmp) / name).write_text(text, encoding="utf-8")
+        sa.set_mock_responses(replies)
+        sent: list[str] = []
+
+        class Probe:
+            def on_start(self, _system: str, messages: list[dict[str, str]]) -> None:
+                sent.append(messages[-1]["content"])
+
+            def on_request(self, _step: int, _attempt: int, messages: list[dict[str, str]]) -> None:
+                sent.append(messages[-1]["content"])
+
+        with unittest.mock.patch("os.getcwd", return_value=tmp), unittest.mock.patch(
+                "pathlib.Path.cwd", return_value=Path(tmp)):
+            answer = sa.run_autopilot({**_CFG, **cfg}, [], "which hive has no queen", _SHELL, probe=Probe())
+        return answer, sent
+
+
+_NO_DATA = '{"action":"finish","message":"I cannot determine which hive has no queen, as no data was provided."}'
+_HIVE_3 = '{"action":"finish","message":"Hive 3."}'
+
+
+def test_a_no_data_answer_without_looking_is_sent_back_once() -> None:
+    on = {"look_before_no_data": True}
+    answer, sent = _hive_turn(on, [_NO_DATA, _HIVE_3], {"hives.csv": "3,none\n"})
+    assert answer == "Hive 3." and any("hives.csv" in s and "not looked" in s for s in sent), (answer, sent)
+    answer, _sent = _hive_turn(on, [_NO_DATA, _NO_DATA, _HIVE_3], {"hives.csv": "3,none\n"})
+    assert "cannot determine" in answer, "one nudge, then the answer stands"
+    answer, _sent = _hive_turn(on, [_NO_DATA, _HIVE_3], {})
+    assert "cannot determine" in answer, "an empty folder has nothing to look at"
+    answer, _sent = _hive_turn({"look_before_no_data": False}, [_NO_DATA, _HIVE_3], {"hives.csv": "3,none\n"})
+    assert "cannot determine" in answer, answer
+
+
+def test_the_request_names_the_files_in_the_folder() -> None:
+    files = {"hives.csv": "", "Notes.txt": "", ".secret": ""}
+    _answer, sent = _hive_turn({"workspace_files": True}, [_HIVE_3], files)
+    assert "Files here: hives.csv, Notes.txt\n" in sent[0], sent[0]
+    _answer, sent = _hive_turn({"workspace_files": False}, [_HIVE_3], files)
+    assert "Files here" not in sent[0], sent[0]
+    many = {f"f{i:02d}.txt": "" for i in range(15)}
+    _answer, sent = _hive_turn({"workspace_files": True}, [_HIVE_3], many)
+    assert "f11.txt, and 3 more\n" in sent[0], sent[0]
+
+
+def test_what_counts_as_a_no_data_answer() -> None:
+    for text in ("I cannot determine which hive has no queen at the moment.",
+                 "No relevant files were found in the workspace.",
+                 "The request is ambiguous. Please clarify what you mean.",
+                 "Please provide the list of stamps."):
+        assert sa._says_no_data(text), text
+    for text in ("Hive 3 has no queen.", "41 bags.", "No. It does not provide the probability that H0 is true.",
+                 "Use git restore --staged notes.txt."):
+        assert not sa._says_no_data(text), text
+
+
 def test_finish_message_nested_in_args_is_the_answer() -> None:
     got = sa.parse_agent_action('{"action":"finish","args":{"message":"The honey sign is wrong."}}')
     assert got == {"action": "finish", "message": "The honey sign is wrong."}, got
@@ -2199,6 +2258,9 @@ TESTS = [
     test_error_loop_detection_stops_agent,
     test_three_edits_to_one_file_are_not_a_loop,
     test_files_with_the_same_contents_are_not_a_loop,
+    test_a_no_data_answer_without_looking_is_sent_back_once,
+    test_the_request_names_the_files_in_the_folder,
+    test_what_counts_as_a_no_data_answer,
     test_finish_message_nested_in_args_is_the_answer,
     test_error_loop_requires_identical_outputs,
     test_safety_gate_blocks_destructive_with_confirm_true,

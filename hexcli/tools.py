@@ -1147,7 +1147,20 @@ def run_code_tool(
     )
 
 
-def workspace_snapshot(cwd: str) -> str:
+def folder_names(cwd: str, limit: int = 12) -> str:
+    """The folder's own entries, comma separated, folders with a slash.
+    Hidden entries are left out; past `limit` the rest is a count."""
+    try:
+        entries = sorted((e for e in os.scandir(cwd) if not e.name.startswith((".", "__"))),
+                         key=lambda e: e.name.lower())
+        names = [e.name + ("/" if e.is_dir() else "") for e in entries]
+    except OSError:
+        return ""
+    more = len(names) - limit
+    return ", ".join(names[:limit]) + (f", and {more} more" if more > 0 else "")
+
+
+def workspace_snapshot(cwd: str, *, files: bool = False) -> str:
     """Return a compact ≤150-token workspace context line prepended to each agent turn."""
     p = Path(cwd)
     parts: list[str] = []
@@ -1199,6 +1212,9 @@ def workspace_snapshot(cwd: str) -> str:
 
     tag_line = "[" + " | ".join(parts) + "]"
     sections = [tag_line]
+    names = folder_names(cwd) if files else ""
+    if names:
+        sections.append("Files here: " + names)
 
     project = read_project_instructions(p)
     if project:
