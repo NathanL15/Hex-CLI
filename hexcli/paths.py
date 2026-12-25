@@ -45,13 +45,6 @@ def data_dir(create: bool = True) -> Path:
     return d
 
 
-def _first_existing(*candidates: Path | None) -> Path | None:
-    for c in candidates:
-        if c is not None and c.exists():
-            return c
-    return None
-
-
 def _migrated(name: str) -> Path:
     """``~/.shellai/<name>``, copied once from a checkout's ``<name>`` when
     only the checkout has it (older versions kept these files there)."""
@@ -144,7 +137,3 @@ def npurun_download_candidates() -> list[Path]:
 
 def icon_path() -> Path:
     return PACKAGE_DIR / "assets" / "hexcli.ico"
-
-
-def icon_png_path() -> Path:
-    return PACKAGE_DIR / "assets" / "hexcli.png"

@@ -33,8 +33,6 @@ if sys.platform == "win32":
 
 from . import paths
 
-APP_DIR = paths.CHECKOUT_DIR or paths.PACKAGE_DIR   # kept for callers; see hexcli.paths
-
 # npurun — Qwen3-4B on Hexagon NPU via Qualcomm Genie SDK.
 # Discovery mirrors install.ps1: a source build wins, then the prebuilt
 # binary the installer downloads next to this script, then PATH.

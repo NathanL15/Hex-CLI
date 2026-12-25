@@ -297,29 +297,6 @@ def read_memory_rules(max_rules: int = 5) -> list[str]:
         return []
 
 
-def _append_rules(new_rules: list[str]) -> None:
-    """Append rules to memory_rules.md, evicting oldest if count exceeds _MAX_RULES."""
-    try:
-        _RULES_PATH.parent.mkdir(parents=True, exist_ok=True)
-        existing: list[str] = []
-        if _RULES_PATH.exists():
-            existing = [
-                ln.strip()
-                for ln in _RULES_PATH.read_text(encoding="utf-8").splitlines()
-                if ln.strip().startswith("- ")
-            ]
-        ts = datetime.now(UTC).strftime("%Y-%m-%dT%H:%M")
-        stamped = [f"- [{ts}] {r.lstrip('- ').strip()}" for r in new_rules if r.strip()]
-        combined = existing + stamped
-        if len(combined) > _MAX_RULES:
-            combined = combined[-_MAX_RULES:]
-        tmp = _RULES_PATH.with_suffix(".tmp")
-        tmp.write_text("\n".join(combined) + "\n", encoding="utf-8")
-        tmp.replace(_RULES_PATH)
-    except Exception:
-        pass
-
-
 def prune_memory_rules() -> int:
     """Keep only the newest _MAX_RULES rules. Returns the number removed."""
     try:
@@ -339,9 +316,3 @@ def prune_memory_rules() -> int:
         return removed
     except Exception:
         return 0
-
-
-# ---------------------------------------------------------------------------
-# Dreaming daemon (Feature 14 — async consolidation)
-# ---------------------------------------------------------------------------
-

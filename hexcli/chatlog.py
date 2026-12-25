@@ -179,7 +179,6 @@ class TurnProbe:
         self.log = log
         self.turn = turn
         self._seen = 0
-        self._system_hash = ""
 
     def _encode(self, messages: list[dict[str, str]]) -> list[dict[str, Any]]:
         out: list[dict[str, Any]] = []
@@ -191,7 +190,7 @@ class TurnProbe:
         return out
 
     def on_start(self, system_prompt: str, messages: list[dict[str, str]]) -> None:
-        self._system_hash = self.log._system_prompt(system_prompt)
+        self.log._system_prompt(system_prompt)
         self._seen = 0
 
     def on_request(self, step: int, attempt: int, messages: list[dict[str, str]]) -> None:

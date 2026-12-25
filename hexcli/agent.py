@@ -277,7 +277,7 @@ def _autopilot_template(query: str, recent_tools: list[str]) -> str:
     """Assemble the template for this turn.
 
     With every rule selected the result is byte-identical to
-    prompts._AUTOPILOT_TEMPLATE — asserted in evals/test_v13.py.
+    prompts._AUTOPILOT_TEMPLATE — asserted in evals/test_prompt_assembly.py.
     """
     config = _ACTIVE_CONFIG or {}
     # Fallback read from DEFAULT_CONFIG rather than a literal: outside an agent
@@ -1218,7 +1218,6 @@ def _run_autopilot_turn(
 
     last_tool_output = ""
     _turn_listings: list[str] = []        # successful listings, for _contradicted_not_found
-    total_eval = 0
     tools_used: list[str] = []
     touched_paths: list[str] = []
     # Snapshot original file content before first mutation per path so /undo
@@ -1272,7 +1271,6 @@ def _run_autopilot_turn(
             llm_latency = time.monotonic() - llm_start
             if turn:
                 turn.record_llm(llm_latency, eval_count)
-            total_eval += eval_count
             _probe(probe, "on_llm", step, attempt, raw, llm_latency)
             action = parse_agent_action(raw)
 
@@ -2214,7 +2212,6 @@ _closest_command = _repl_module._closest_command
 _handle_config_cmd = _repl_module._handle_config_cmd
 _handle_memory_cmd = _repl_module._handle_memory_cmd
 _show_stats = _repl_module._show_stats
-_close_session_resources = _repl_module._close_session_resources
 _handle_backend_failure = _repl_module._handle_backend_failure
 restart_backend = _repl_module.restart_backend
 run_repl = _repl_module.run_repl

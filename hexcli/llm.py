@@ -551,8 +551,7 @@ def call_llm(
     it through run_cancellable would create two competing monitors on the same
     console input buffer. Non-streaming path uses run_cancellable + Spinner.
     Resets _LAST_STREAMED_TEXT so it only ever describes this call.
-    Acquires memory._NPU_INFERENCE_LOCK so the dreaming daemon defers while any
-    inference is in progress.
+    Holds memory._NPU_INFERENCE_LOCK: the NPU runs one inference at a time.
     """
     global _LAST_STREAMED_TEXT, LAST_FINISH_REASON
     _LAST_STREAMED_TEXT = ""

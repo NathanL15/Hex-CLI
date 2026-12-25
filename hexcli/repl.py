@@ -238,21 +238,6 @@ def _show_stats(config: dict[str, Any], tel: Any, session: dict[str, Any]) -> No
     print()
 
 
-def _close_session_resources(session: dict[str, Any] | None) -> None:
-    """Release per-session OS resources when a session ends.
-
-    Protocol v2 keeps a persistent PowerShell process per session id. Session
-    switches (/new, /resume) used to abandon them, so a long REPL run
-    accumulated live shells until process exit.
-    """
-    if not session:
-        return
-    sid = str(session.get("id", ""))
-    if not sid:
-        return
-    return
-
-
 def _handle_backend_failure(config: dict[str, Any], reason: str) -> None:
     """Explain a backend failure and offer to restart it in place.
 
@@ -574,7 +559,6 @@ def run_repl(config: dict[str, Any]) -> int:
             # cleared long conversation stays clear.
             _fresh_screen(with_banner=live is None or live.banner_visible)
             sa.sync_session_store(sessions, current_session)
-            _close_session_resources(current_session)
             current_session = sa.create_session()
             sa.cprint("  Chat history cleared.", sa.C.DIM)
             if live is not None:
@@ -585,7 +569,6 @@ def run_repl(config: dict[str, Any]) -> int:
         if norm == "/new":
             _fresh_screen(with_banner=True)   # a new session starts the way the program does
             sa.sync_session_store(sessions, current_session)
-            _close_session_resources(current_session)
             current_session = sa.create_session()
             sa.cprint("  New session started.", sa.C.DIM)
             if live is not None:
@@ -604,7 +587,6 @@ def run_repl(config: dict[str, Any]) -> int:
             if idx < 0 or idx >= len(sessions):
                 sa.cprint("  No session with that number.", sa.C.YELLOW)
                 continue
-            _close_session_resources(current_session)
             current_session = sessions[idx]
             # Show what was resumed: the conversation, reprinted, then the notice.
             if live is not None:
@@ -785,4 +767,3 @@ def run_repl(config: dict[str, Any]) -> int:
                 raise
         finally:
             pending_query = None
-

@@ -70,7 +70,6 @@ _HOME = Path.home().resolve()
 # but MUTATIONS are confined to the working directory unless explicitly
 # allowed. This is the containment half of the safety story: the sensitive-
 # command gate stops exfiltration, this stops collateral damage.
-_ALWAYS_WRITABLE_PREFIXES = ("temp", "tmp")
 
 
 def _check_write_scope(path: Path, op: str, config: dict[str, Any] | None = None) -> None:

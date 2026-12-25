@@ -219,9 +219,3 @@ def shutdown() -> None:
                 proc.kill()
             except Exception:  # noqa: BLE001
                 pass
-
-
-def _reset_for_tests() -> None:
-    global _disabled
-    shutdown()
-    _disabled = False
