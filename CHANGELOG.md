@@ -6,6 +6,8 @@ the Hexagon NPU, not single-run anecdotes.
 
 ## Unreleased
 
+- `run_code` with a command line runs it as `run_command`, and `search_files`
+  with only a file pattern runs as `find_files`. Both calls used to fail.
 - Files saved as UTF-16 (Windows PowerShell's `>`, registry exports) can be
   read, searched, edited and appended to, and stay UTF-16. They read as
   spaced-out garbage, search found nothing and an edit raised an error.

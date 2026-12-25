@@ -330,6 +330,17 @@ def _json_shaped(value: Any, depth: int = 0) -> bool:
     return False
 
 
+def _meant_tool(tool: str, args: dict[str, Any]) -> str:
+    """The tool the arguments belong to, when the name is a sibling's and the
+    call could only fail. Qwen3.5 sends `run_code` with a command line in 5 % of
+    benchmark turns; the command still goes through the safety check."""
+    if tool == "run_code" and args.get("command") and not args.get("path"):
+        return "run_command"
+    if tool == "search_files" and args.get("glob") and not args.get("pattern"):
+        return "find_files"
+    return tool
+
+
 def parse_agent_action(raw_text: str) -> dict[str, Any]:
     parsed = parse_json_object(raw_text)
     if not isinstance(parsed, dict):
@@ -340,10 +351,10 @@ def parse_agent_action(raw_text: str) -> dict[str, Any]:
         args = args if isinstance(args, dict) else {}
 
         if action in TOOL_NAMES:
-            return {"action": "tool", "tool": action, "args": args}
+            return {"action": "tool", "tool": _meant_tool(action, args), "args": args}
         if action == "tool":
             tool = str(parsed.get("tool", "")).strip()
-            return {"action": "tool", "tool": tool, "args": args}
+            return {"action": "tool", "tool": _meant_tool(tool, args), "args": args}
         if action == "finish":
             # Some replies nest the message the way tool arguments are nested.
             message = parsed.get("message") or args.get("message") or ""
@@ -351,7 +362,7 @@ def parse_agent_action(raw_text: str) -> dict[str, Any]:
 
         tool = str(parsed.get("tool", "")).strip()
         if tool in TOOL_NAMES:
-            return {"action": "tool", "tool": tool, "args": args}
+            return {"action": "tool", "tool": _meant_tool(tool, args), "args": args}
 
         message = str(parsed.get("message") or "").strip()
         if message:

@@ -108,6 +108,16 @@ def test_the_end_of_long_output_is_kept() -> None:
     _in_workspace(go)
 
 
+def test_a_call_with_a_siblings_arguments_reaches_that_tool() -> None:
+    def name(tool: str, args: dict) -> str:
+        return sa.parse_agent_action(json.dumps({"action": tool, "args": args}))["tool"]
+    assert name("run_code", {"command": "python a.py 20"}) == "run_command"
+    assert name("run_code", {"command": "x", "path": "a.py"}) == "run_code"
+    assert name("run_code", {}) == "run_code"
+    assert name("search_files", {"glob": "*.txt", "path": "."}) == "find_files"
+    assert name("search_files", {"glob": "*.txt", "pattern": "tea"}) == "search_files"
+
+
 def _turn(online: bool, first: str) -> tuple[str, int]:
     replies = [json.dumps({"action": "finish", "message": m}) for m in (first, "Second answer.")]
     calls = []
