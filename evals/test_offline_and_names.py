@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """evals/test_offline_and_names.py: awkward file names, lists, and answers without the web.
 
-Five bugs found while widening the benchmark in December 2026.
+Bugs found while widening the benchmark in December 2026.
 
 Usage: python evals/test_offline_and_names.py
 """
@@ -73,6 +73,38 @@ def test_utf16_files_are_read_searched_and_kept() -> None:
         tools.append_file_tool("u.txt", "bread\n")
         raw = f.read_bytes()
         assert raw[:2] == b"\xff\xfe" and raw.decode("utf-16") == "milk\r\nham\r\nbread\r\n", raw
+    _in_workspace(go)
+
+
+def test_cp1252_files_can_be_edited() -> None:
+    def go(root: Path) -> None:
+        f = root / "menu.txt"
+        f.write_bytes("caf\xe9 4\ntea 2\n".encode("cp1252"))
+        assert "caf\xe9" in tools.read_file_tool("menu.txt", 500)
+        tools.edit_file_tool("menu.txt", "tea 2", "tea 3")
+        assert f.read_bytes() == "caf\xe9 4\ntea 3\n".encode("cp1252")
+        tools.append_file_tool("menu.txt", "\u4e2d 1\n")            # cp1252 has no such character
+        assert f.read_bytes().decode("utf-8") == "caf\xe9 4\ntea 3\n\u4e2d 1\n"
+    _in_workspace(go)
+
+
+def test_a_page_claims_only_the_lines_it_shows() -> None:
+    def go(root: Path) -> None:
+        (root / "big.txt").write_text("\n".join(f"line {i} " + "x" * 40 for i in range(1, 401)), encoding="utf-8")
+        text = tools.read_file_tool("big.txt", 1200, offset=101)
+        shown = [int(x.split()[1]) for x in text.splitlines() if x.startswith("line ")]
+        assert shown[0] == 101 and f"[lines 101-{shown[-1]} of 400." in text and f"offset={shown[-1] + 1}" in text, text[:200]
+        assert tools.read_file_tool("big.txt", 1200, offset=5, limit=2).startswith("[lines 5-6 of 400]\n")
+    _in_workspace(go)
+
+
+def test_the_end_of_long_output_is_kept() -> None:
+    def go(root: Path) -> None:
+        code = "for i in range(3000): print('row', i)\nraise ValueError('the real reason')\n"
+        (root / "a.py").write_text(code, encoding="utf-8")
+        exe = "powershell"
+        for text in (tools.run_command_tool("python a.py", exe, 1200), tools.run_code_tool("a.py", [], 60, exe, 1200)):
+            assert "the real reason" in text and "row 0" in text and len(text) < 3000, text[-300:]
     _in_workspace(go)
 
 

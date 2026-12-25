@@ -21,6 +21,7 @@ apart from that lookup.
 from __future__ import annotations
 
 import ast
+import codecs
 import difflib
 import itertools
 import json
@@ -33,12 +34,13 @@ import subprocess
 import sys
 import threading
 import time
+from collections import deque
 from pathlib import Path
 from typing import Any
 
 from hexcli import memory, ui
 from hexcli.cancel import CancelMonitor, UserCancelled
-from hexcli.parsing import _RUFF, trim_text
+from hexcli.parsing import _RUFF, trim_text, trim_tool_output
 
 DEFAULT_TIMEOUT_SECONDS = 300
 
@@ -245,6 +247,7 @@ def run_command_tool(
 
     parts: list[str] = []
     parts_chars = 0
+    last: deque[str] = deque(maxlen=100)
     open_row = False   # the last printed output line had no newline
     # Stop buffering once we have 4× the output limit (UTF-8 max 4B/char).
     # Further lines are still printed to the terminal but not buffered.
@@ -258,7 +261,7 @@ def run_command_tool(
                     raise UserCancelled()
                 if time.monotonic() > deadline:
                     _terminate()
-                    output = trim_text("".join(parts), output_limit)
+                    output = trim_tool_output("".join([*parts, *last]), output_limit)
                     return f"Exit code: TIMEOUT ({timeout}s)\n{output}".strip()
                 try:
                     line = out_q.get(timeout=0.05)
@@ -270,15 +273,17 @@ def run_command_tool(
                 if parts_chars < _BUF_CAP:
                     parts.append(line)
                     parts_chars += len(line)
+                else:
+                    last.append(line)      # an error is on the last lines, however long the output
     except KeyboardInterrupt:
         _terminate()
         raise UserCancelled()
     process.wait()
-    output = "".join(parts)
+    output = "".join([*parts, *last])
     if open_row:
         print()   # the command left its last line unterminated; the exit line gets its own row
     ui.tool_event("run", f"exit {process.returncode}")
-    return trim_text(f"Exit code: {process.returncode}\n{output}".strip(), output_limit)
+    return trim_tool_output(f"Exit code: {process.returncode}\n{output}".strip(), output_limit)
 
 
 # ── A path that is not there ─────────────────────────────────────────────
@@ -343,12 +348,25 @@ def missing_path_hint(path: Path) -> str:
 
 def _encoding(path: Path) -> str:
     """UTF-16 when the file starts with its mark (Windows PowerShell's `>`, reg
-    export, many Windows logs), else UTF-8. A file is written back the same way."""
+    export, many Windows logs), cp1252 when it is not valid UTF-8 but is text
+    from an older Windows program, else UTF-8. A file is written back the same way."""
     try:
         with path.open("rb") as fh:
-            return "utf-16" if fh.read(2) in (b"\xff\xfe", b"\xfe\xff") else "utf-8"
+            raw = fh.read(1 << 20)
     except OSError:
         return "utf-8"
+    if raw[:2] in (b"\xff\xfe", b"\xfe\xff"):
+        return "utf-16"
+    try:
+        codecs.getincrementaldecoder("utf-8")().decode(raw)   # may end inside a character
+    except UnicodeDecodeError:
+        try:
+            if b"\0" not in raw:
+                raw.decode("cp1252")
+                return "cp1252"
+        except UnicodeDecodeError:
+            pass
+    return "utf-8"
 
 
 def read_file_tool(path_text: str, output_limit: int,
@@ -368,9 +386,17 @@ def read_file_tool(path_text: str, output_limit: int,
         total = len(lines)
         start = max(1, int(offset or 1))
         count = max(1, int(limit or 400))
-        page = lines[start - 1:start - 1 + count]
+        page, used = [], 0
+        for ln in lines[start - 1:start - 1 + count]:
+            if page and used + len(ln) + 1 > output_limit:
+                break
+            page.append(ln)
+            used += len(ln) + 1
         end = min(start - 1 + len(page), total)
         header = f"[lines {start}-{end} of {total}]\n" if (start > 1 or end < total) else ""
+        if len(page) < count and end < total:     # cut by the budget, not by the request
+            header = (f"[lines {start}-{end} of {total}. The file continues: call read_file again "
+                      f"with offset={end + 1} to read the next part.]\n")
         ui.tool_event("read", f"{path}  (lines {start}-{end} of {total})")
         return header + trim_text("\n".join(page), output_limit)
     # Avoid loading huge files; read at most 4× output_limit bytes (UTF-8 max 4B/char).
@@ -379,7 +405,7 @@ def read_file_tool(path_text: str, output_limit: int,
         size = path.stat().st_size
     except OSError:
         size = 0
-    if size > max_bytes:
+    if size > max_bytes and _encoding(path) == "utf-8":
         with path.open("rb") as fh:
             raw_bytes = fh.read(max_bytes)
         # Byte reads skip universal-newline translation; normalise so CRLF
@@ -515,7 +541,10 @@ def snapshot_text(path: Path) -> str:
 def restore_text(path: Path, text: str) -> None:
     """Write `text` exactly as given, replacing the file in one step."""
     tmp = path.parent / (path.name + ".tmp")
-    tmp.write_text(text, encoding=_encoding(path), newline="")
+    try:
+        tmp.write_text(text, encoding=_encoding(path), newline="")
+    except UnicodeEncodeError:       # the old code page has no such character
+        tmp.write_text(text, encoding="utf-8", newline="")
     tmp.replace(path)
 
 
@@ -1126,8 +1155,8 @@ def run_code_tool(
     except subprocess.TimeoutExpired:
         proc.kill()
         stdout, stderr = proc.communicate()
-        out = trim_text(stdout, output_limit)
-        err = trim_text(stderr, output_limit)
+        out = trim_tool_output(stdout, output_limit)
+        err = trim_tool_output(stderr, output_limit)
         ui.tool_event("run", f"{path}  (TIMEOUT after {timeout}s)")
         if _offered():
             return (f"Started {shown} in a new window, where the user can use it. "
@@ -1139,8 +1168,8 @@ def run_code_tool(
             f"[stdout]\n{out or '(empty)'}\n\n"
             f"[stderr]\n{err or '(empty)'}"
         )
-    out = trim_text(stdout, output_limit)
-    err = trim_text(stderr, output_limit)
+    out = trim_tool_output(stdout, output_limit)
+    err = trim_tool_output(stderr, output_limit)
     ui.tool_event("run", f"{path}  (exit {proc.returncode})")
     note = ""
     if "EOFError" in stderr:

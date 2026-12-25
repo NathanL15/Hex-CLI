@@ -9,6 +9,11 @@ the Hexagon NPU, not single-run anecdotes.
 - Files saved as UTF-16 (Windows PowerShell's `>`, registry exports) can be
   read, searched, edited and appended to, and stay UTF-16. They read as
   spaced-out garbage, search found nothing and an edit raised an error.
+  Files in the older cp1252 encoding can be edited too.
+- A page of a long file claims only the lines it shows. `read_file` with an
+  offset could answer "lines 101-400 of 400" and cut the text at line 130.
+- Long command and program output keeps its end, where the error is. Only
+  the start was kept.
 - `append_file` starts a new line when the file does not end with one.
   Adding "bread" to a list ending in "eggs" gave "eggsbread".
 - `find_files` finds a name with brackets in it, such as `photo [old].txt`.
