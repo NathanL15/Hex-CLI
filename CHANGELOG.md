@@ -10,6 +10,8 @@ the Hexagon NPU, not single-run anecdotes.
   Off by default, and the installer does not fetch it yet. Hex runs its own
   copy on port 11436 and does itself what npurun does to a request: the JSON
   reminder, dropping the oldest messages past the budget, the reply cap.
+- A refused write says that the file is read-only, or may be open elsewhere,
+  and leaves no `.tmp` file behind.
 - `search_files` searches a single file when the path is one. It answered
   "No matches" for text that was there.
 - Listing hidden files (`Get-ChildItem -Recurse -Force`), `git.exe` and
