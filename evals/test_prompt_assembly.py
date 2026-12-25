@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
-"""evals/test_v13.py — Unit tests for v1.3 features.
+"""evals/test_prompt_assembly.py: which tools and rules the prompt carries, the workspace snapshot, fetch_url, batch.
 
-Tests: dynamic tool injection, workspace snapshot, URL security,
-fetch_url offline behaviour, batch partial failure, history tool extraction.
-All offline — no LLM endpoint required.
+Offline: no model server is needed.
 
 Usage:
-    python evals/test_v13.py
+    python evals/test_prompt_assembly.py
 """
 from __future__ import annotations
 
@@ -583,7 +581,7 @@ TESTS = [
 
 
 def main() -> int:
-    print(f"\nevals/test_v13.py — {len(TESTS)} unit tests\n")
+    print(f"\nevals/test_prompt_assembly.py — {len(TESTS)} unit tests\n")
     results = [_run(t) for t in TESTS]
     passed = sum(results)
     failed = len(results) - passed

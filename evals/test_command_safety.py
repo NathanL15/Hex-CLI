@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""evals/test_v12.py — Unit tests for v1.2 features.
+"""evals/test_command_safety.py: the command classifier, the audit log, the repeated-error stop.
 
-Tests: safety classifier, audit log, error-loop detection logic.
-All offline — no LLM endpoint required.
+Offline: no model server is needed.
 
 Usage:
-    python evals/test_v12.py
+    python evals/test_command_safety.py
 """
 from __future__ import annotations
 
@@ -273,7 +272,7 @@ TESTS = [
 
 
 def main() -> int:
-    print(f"\nevals/test_v12.py — {len(TESTS)} unit tests\n")
+    print(f"\nevals/test_command_safety.py — {len(TESTS)} unit tests\n")
     results = [_run(t) for t in TESTS]
     passed = sum(results)
     failed = len(results) - passed

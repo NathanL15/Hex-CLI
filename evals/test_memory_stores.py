@@ -1,13 +1,10 @@
 #!/usr/bin/env python3
-"""evals/test_v15.py — Unit tests for v1.5 features.
+"""evals/test_memory_stores.py: project and global memory stores, search, memory rules.
 
-Tests: global vs project memory split, unified search deduplication,
-dreaming idle-timer and LLM callback, lock contention on dreaming,
-memory rules injection.
-All offline — no LLM endpoint required.
+Offline: no model server is needed.
 
 Usage:
-    python evals/test_v15.py
+    python evals/test_memory_stores.py
 """
 from __future__ import annotations
 
@@ -270,29 +267,6 @@ def test_rules_within_token_budget() -> None:
     )
 
 
-def test_append_rules_evicts_oldest_when_over_cap() -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        rules_path = Path(tmp) / "memory_rules.md"
-        orig = mem._RULES_PATH
-        mem._RULES_PATH = rules_path
-
-        # Write _MAX_RULES rules.
-        old_rules = [f"- Old rule {i}" for i in range(mem._MAX_RULES)]
-        rules_path.write_text("\n".join(old_rules) + "\n", encoding="utf-8")
-
-        try:
-            mem._append_rules(["- Brand new rule"])
-            stored = mem.read_memory_rules(mem._MAX_RULES + 10)
-        finally:
-            mem._RULES_PATH = orig
-
-    assert len(stored) == mem._MAX_RULES, (
-        f"rules count must not exceed {mem._MAX_RULES}, got {len(stored)}"
-    )
-    assert any("Brand new rule" in r for r in stored), "new rule must appear in stored rules"
-    assert not any("Old rule 0" in r for r in stored), "oldest rule must be evicted"
-
-
 def test_prune_memory_rules_reduces_count() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         rules_path = Path(tmp) / "memory_rules.md"
@@ -348,13 +322,12 @@ TESTS = [
     test_rules_injection_in_workspace_snapshot,
     test_rules_injection_absent_when_no_rules,
     test_rules_within_token_budget,
-    test_append_rules_evicts_oldest_when_over_cap,
     test_prune_memory_rules_reduces_count,
 ]
 
 
 def main() -> int:
-    print(f"\nevals/test_v15.py — {len(TESTS)} unit tests\n")
+    print(f"\nevals/test_memory_stores.py — {len(TESTS)} unit tests\n")
     results = [_run(t) for t in TESTS]
     passed = sum(results)
     failed = len(results) - passed

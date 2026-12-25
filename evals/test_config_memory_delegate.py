@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
-"""evals/test_v14.py — Unit tests for v1.4 features.
+"""evals/test_config_memory_delegate.py: the process lock, /config, /memory, the delegate sub-agent.
 
-Tests: NPU process lock, /config helpers, /memory helpers,
-delegate sub-agent (no-recursion guard, session-ID restore).
-All offline — no LLM endpoint required.
+Offline: no model server is needed.
 
 Usage:
-    python evals/test_v14.py
+    python evals/test_config_memory_delegate.py
 """
 from __future__ import annotations
 
@@ -425,7 +423,7 @@ TESTS = [
 
 
 def main() -> int:
-    print(f"\nevals/test_v14.py — {len(TESTS)} unit tests\n")
+    print(f"\nevals/test_config_memory_delegate.py — {len(TESTS)} unit tests\n")
     results = [_run(t) for t in TESTS]
     passed = sum(results)
     failed = len(results) - passed

@@ -48,7 +48,7 @@ npurun lives in its own repository, [NathanL15/npurun](https://github.com/Nathan
 
 Always, before the tag:
 
-1. `ruff check hexcli/ evals/` clean, every offline suite green (CI).
+1. `ruff check hexcli/ evals/ training/ tools/` clean, `python evals/run_offline.py` green (CI).
 2. `python evals/cases_smoke.py` on a fresh server: 10/10.
 
 **The smoke set is ten gate-set cases (2.22.1).** Until then it held

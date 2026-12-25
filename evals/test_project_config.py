@@ -1,12 +1,10 @@
 #!/usr/bin/env python3
-"""evals/test_v16.py — Unit tests for v1.6 features.
+"""evals/test_project_config.py: the per-project config merge order.
 
-Tests: cloud escalation redaction, escalation gating,
-round-trip, and per-project config merge order.
-All offline — no LLM endpoint required.
+Offline: no model server is needed.
 
 Usage:
-    python evals/test_v16.py
+    python evals/test_project_config.py
 """
 from __future__ import annotations
 
@@ -26,14 +24,6 @@ import hexcli.agent as sa
 
 # Offline suites must never wait on a human at a consent prompt.
 sa.ui.CONFIRM_TIMEOUT_S = 0.05
-
-# ---------------------------------------------------------------------------
-# Feature 16 — Redaction
-# ---------------------------------------------------------------------------
-
-# ---------------------------------------------------------------------------
-# Feature 16 — Escalation gating
-# ---------------------------------------------------------------------------
 
 # ---------------------------------------------------------------------------
 # Feature 18 — Per-project config merge order
@@ -190,7 +180,7 @@ TESTS = [
 
 
 def main() -> int:
-    print(f"\nevals/test_v16.py — {len(TESTS)} unit tests\n")
+    print(f"\nevals/test_project_config.py — {len(TESTS)} unit tests\n")
     results = [_run(t) for t in TESTS]
     passed = sum(results)
     failed = len(results) - passed

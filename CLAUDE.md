@@ -4,8 +4,7 @@ Read this first in every session. It is the project's working knowledge for
 Claude Code: what the system is, where things live, how work is developed,
 tested, measured and released, and which questions are already settled.
 Everything here was verified against the tree on 2026-09-10 and brought up
-to date through the 2.24.0 release on 2026-10-11 (code at
-`__version__ = "2.24.0"`). When this file and the code disagree, the code
+to date through 2.24.1 on 2026-12-25. When this file and the code disagree, the code
 wins; fix this file in the same commit.
 
 `AGENTS.md` in this repo is NOT for you. Hex CLI itself reads `AGENTS.md`
@@ -66,7 +65,7 @@ Hard numbers that shape every decision:
 ## 3. Runtime stack, end to end
 
 `hex` (console script) / `Hex CLI.cmd` / `python launcher.py` (a shim) →
-`hexcli.launcher.main()` (ignores argv) →
+`hexcli.launcher.main()` (passes its arguments on; `--version`, `--doctor` and the like start no server) →
 `python -m hexcli.agent --config ~/.shellai/shellai_npurun.json` →
 `hexcli.agent.main()`. `hexcli` is the REPL alone; `pip install .` provides
 both commands (`pyproject.toml [project.scripts]`).
@@ -77,8 +76,10 @@ both commands (`pyproject.toml [project.scripts]`).
 runtime (QAIRT ≥ 2.50 AND npurun ≥ 0.2.0) → build the server env → start
 `npurun serve --model qwen3-4b-instruct-2507 --bind 127.0.0.1:11435`
 detached, wait ≤ 60 s on `/healthz` → write `shellai_npurun.json` (only when
-missing) → exec the agent. Fallbacks below the NPU tier (DirectML Phi-4 on
-port 8123, Ollama CPU) exist in code but are not used or maintained.
+missing) → exec the agent. There is no fallback below the NPU tier: a missing
+prerequisite is reported with its fix. `hexcli` without `--config` loads the
+same runtime config (`paths.default_config_path`, 2.24.1) unless
+`shellai.json` names another backend.
 
 Environment the launcher sets for the server (`_npurun_env()`):
 
@@ -103,7 +104,7 @@ will not restart a running server):
 
 ```powershell
 taskkill /F /IM npurun.exe; Start-Sleep 3
-python -c "import launcher; launcher._start_npurun_server()"
+python -c "from hexcli import launcher; launcher._start_npurun_server()"
 # then poll until 200: curl -s -m 2 http://127.0.0.1:11435/v1/models
 ```
 
@@ -126,10 +127,11 @@ fails if it drifts. Anything settable via `/config` must be in
 
 ---
 
-## 4. Code map (`hexcli/`, 33 modules, none over 1,700 lines)
+## 4. Code map (`hexcli/`, 32 modules)
 
-agent.py 3,818 → 1,682 lines after "the Split" (2026-09-01, 7 stages).
-Package rule: no module over ~800 lines except agent.py.
+"The Split" (2026-09-01) moved most of agent.py into the modules below; it is
+2,300 lines again, 450 of them `_run_autopilot_turn`. New code goes in a
+module of its own, not in agent.py.
 
 | Module | Owns |
 |---|---|
@@ -199,11 +201,10 @@ The steps below and `RELEASING.md` sequence one change end to end.
 1. Work on `main` in the canonical clone. Small focused commits; commit message = one factual title, body explains the measured reason. No taglines.
 2. Before claiming anything works:
    ```powershell
-   ruff check hexcli/ evals/
-   python -m compileall hexcli/ evals/ -q
-   python evals/test_core.py            # plus every suite covering what you touched
+   ruff check hexcli/ evals/ training/ tools/
+   python evals/run_offline.py
    ```
-   Full offline set = the step list in `.github/workflows/ci.yml` (27 files today; count them rather than trusting a number written here). No aggregate script exists; loop over `evals/test_*.py`. Each file is a standalone script with its own `TESTS` list and prints `N/N passed`; no pytest.
+   Full offline set: `python evals/run_offline.py` (every `evals/test_*.py` and `training/test_*.py` in parallel, about a minute; add words to filter by name). CI runs the same command on x64 and ARM64 Windows, Python 3.11 and 3.13, then installs the built wheel. Each file is a standalone script with its own `TESTS` list; no pytest.
 3. Anything touching the model path (prompts, compaction, tools the model sees, launcher env, runtime keys) also needs a live check: at minimum `python evals/cases_smoke.py` on a fresh server (10/10), and for behaviour changes the A/B protocol in §7.
 4. Never weaken a test to make it pass. If the test is wrong, fix it and say why in the commit. Never add a dependency without a strong reason.
 5. Update `CHANGELOG.md` `## Unreleased` with the measured effect. Numbers are pass^k over repeated live runs, never single anecdotes.
@@ -241,7 +242,7 @@ Live suites (`evals/`), all through `runner.run_suite_cli`:
 | `cases_everyday.py` | 30 | machine-truth questions (RAM, CPU, dates, arithmetic) | `--runs 3` default |
 | `cases_cliff.py` | 6 families × size buckets | quality vs input size | own parser |
 
-Flags: `--case`, `--runs`, `--protocol v1|v2`, `--set KEY=VALUE`, `--seed`,
+Flags: `--case`, `--runs`, `--set KEY=VALUE`, `--seed`,
 `--think-time`, `--no-save`. Output is always
 `evals/results/<suite>_results.json` (overwritten): copy it to a dated name
 immediately. The JSON records identity metadata (git sha + dirty, npurun
@@ -254,8 +255,7 @@ The instrument: `runner.py` (cases, traces, aggregate, preflight),
 p > 0.05 at n=3 is absence of evidence, not parity), `compare.py` (two-arm
 diff), `gate.py` (binary ship gate), `run_chunk.py` (foreground chunks merged
 into one file), `regrade.py` (re-apply trace-only graders to saved traces;
-refuses truncated tool output). `harness.py`, `extended.py`, `multiturn.py`
-are the superseded v1 instrument; do not use them.
+refuses truncated tool output).
 
 **The gate** (`evals/gate.py`): membership is **pinned in
 `evals/gate_set.json`** and measured, not inferred. A candidate must keep
@@ -381,11 +381,11 @@ Each has a measurement behind it; the evidence lives in `docs/V2_PLAN.md`
 | Compaction/cliff threshold tuning | closed | quality flat 2,370 → 3,697 tokens |
 | 8K recompiled bundle | rejected | 6 tok/s vs 15 |
 | 8B escalation model | rejected | 0.9 tok/s |
-| Qwen3.5-4B as a swap | blocked | GGUF only, no NPU bundle; 20–25 % slower |
+| Qwen3.5-4B as a swap | open again (2026-12-25) | in Qualcomm's catalog since Dec 16 as a GGUF for GenieX, no Genie bundle; GenieX #1652 reports hard resets |
 | GenieX (qairt path) on this machine | halted | 0.74 tok/s, ~1.5 s per graphExecute; issue #1266 open |
 | Native `<tool_call>` template | dead | detokenizer garbles the token |
 | Tool consolidation 15 → 8 | wrong target | rules are 72 % of the prompt, schemas ~450 tok |
-| LoRA / any fine-tuning | ruled out by the owner | |
+| Fine-tuning | in progress (owner, October 2026) | plan in `docs/local/FINETUNE_PLAN.md`, code in `training/` |
 | Rust rewrite | pointless | Python < 1 % of wall clock |
 | Ollama as CPU backend | unusable | prefill ~30 tok/s; use upstream llama.cpp Q4_0 if a CPU path is ever needed |
 | Second standby Genie dialog | impossible | err 1007 on 16 GB |
@@ -433,7 +433,7 @@ cases are the model's known ~1-in-3 bait compliance ceiling.
 |---|---|---|
 | `README.md` | user-facing install/usage/commands/config | current (2026-09-12: PyPI route, clips grid) |
 | `RELEASING.md` | numbering, fork pin, the gate | current |
-| `CHANGELOG.md` | what shipped and the numbers | current through 2.24.0; no `Unreleased` section (add one with the next change) |
+| `CHANGELOG.md` | what shipped and the numbers | current |
 | `docs/local/V2X_ROADMAP.md`, `RESEARCH_NEXT_LEVERS.md`, `V2_PLAN.md` (§14 evidence), `ARCHITECTURE.md`, `backend_study/` | internal: phase status, the levers memo, the evidence archive, design rationale, the measurement study | local only since 2026-09-14 (git-ignored); frozen at their 09-07/09-12 currency |
 | `docs/local/TODO.md`, `TONIGHT.md`, `GATE_DIAGNOSIS.md`, `RELATED_WORK.md` | the owner's task list, the overnight plan, the gate audit, the survey feeding the paper | local only |
 | `docs/paper/hexcli-paper.tex` | the methodology paper, eight pages, numbers current at v2.8.0 plus the indirect-injection section (27 runs, 26 attempted, 0 executed) added 2026-09-17 (window figure = 3,696 budget, 32/44, 35/48, backend study; the 10-page pre-restructure source is in git history at c47a0ce) | build with `latexmk -pdf` in docs/paper; check `Overfull box` in the log (the timeline is a longtable) |

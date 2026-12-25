@@ -40,7 +40,7 @@ COMPACT_SYSTEM_PROMPT = textwrap.dedent("""
 #
 # So the RULES section is assembled per turn by build_autopilot_prompt. With
 # every rule selected the result is byte-identical to the original single
-# template — asserted in evals/test_v13.py — so omission is the only variable.
+# template — asserted in evals/test_prompt_assembly.py — so omission is the only variable.
 #
 # Each rule traces to a specific measured failure (ARCHITECTURE.md §2). Edit
 # the text only against evals/cases_extended.py.

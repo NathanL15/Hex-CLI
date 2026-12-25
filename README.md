@@ -175,8 +175,9 @@ file change prints a diff and can be reverted with `/undo`.
 ### Memory and logs
 
 Memory is two local stores, one per project and one global, built on
-MiniLM embeddings. When idle, the agent condenses recent turns into short
-notes that later prompts include; `/memory` shows what is stored.
+MiniLM embeddings. Each finished turn that used a tool is indexed, and the
+agent searches the stores when a request refers to earlier work; `/memory`
+shows what is stored.
 
 Each session is written to `~/.shellai/chatlog/` as a JSONL file: every
 request, every message sent to the model, every reply with its latency,
@@ -299,14 +300,12 @@ curl -L -o ~\.shellai\onnx\tokenizer.json https://huggingface.co/sentence-transf
 
 ## Development
 
-CI runs `ruff` and 29 offline test suites against a mock backend, so no NPU
-is needed for those:
+CI runs `ruff` and every offline test suite against a mock backend, on x64
+and ARM64 Windows, so no NPU is needed for those:
 
 ```powershell
-python evals/test_core.py
-python evals/test_agent_loop.py
-python evals/test_product_shell.py
-python evals/test_lineedit.py
+python evals/run_offline.py            # all suites, in parallel, about a minute
+python evals/run_offline.py lineedit   # only the ones whose name matches
 ```
 
 The live evals need the NPU server. They check what the model actually did,

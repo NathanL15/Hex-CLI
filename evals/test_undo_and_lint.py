@@ -1,11 +1,10 @@
 #!/usr/bin/env python3
-"""evals/test_v11.py — Unit tests for v1.1 features.
+"""evals/test_undo_and_lint.py: reasoning-tag stripping, /undo snapshots, lint_code.
 
-Tests CoT stripping, undo snapshot mechanics, and lint_code availability.
-These are fast, offline tests that do not hit the LLM endpoint.
+Offline: no model server is needed.
 
 Usage:
-    python evals/test_v11.py
+    python evals/test_undo_and_lint.py
 """
 from __future__ import annotations
 
@@ -202,7 +201,7 @@ TESTS = [
 
 
 def main() -> int:
-    print(f"\nevals/test_v11.py — {len(TESTS)} unit tests\n")
+    print(f"\nevals/test_undo_and_lint.py — {len(TESTS)} unit tests\n")
     results = [_run(t) for t in TESTS]
     passed = sum(results)
     failed = len(results) - passed
