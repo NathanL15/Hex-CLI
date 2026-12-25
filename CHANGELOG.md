@@ -4,6 +4,19 @@ Full evidence for every claim below — including the experiments that failed �
 lives in `docs/V2_PLAN.md` §14. Numbers are pass^k over repeated live runs on
 the Hexagon NPU, not single-run anecdotes.
 
+## Unreleased
+
+- Files saved as UTF-16 (Windows PowerShell's `>`, registry exports) can be
+  read, searched, edited and appended to, and stay UTF-16. They read as
+  spaced-out garbage, search found nothing and an edit raised an error.
+- `append_file` starts a new line when the file does not end with one.
+  Adding "bread" to a list ending in "eggs" gave "eggsbread".
+- `find_files` finds a name with brackets in it, such as `photo [old].txt`.
+- Offline, "I cannot access the internet" is accepted as an answer. The loop
+  sent it back with "Use your tools", which asks for an invented one.
+- Reading a file whose name contains a verb (`"casa del mar.txt"`) or a
+  project's `config\system.ini` no longer asks for confirmation.
+
 ## 2.24.2 — unreleased
 
 - Three edits in a row to one file no longer end the turn. The loop guard

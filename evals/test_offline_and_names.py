@@ -1,0 +1,122 @@
+#!/usr/bin/env python3
+"""evals/test_offline_and_names.py: awkward file names, lists, and answers without the web.
+
+Five bugs found while widening the benchmark in December 2026.
+
+Usage: python evals/test_offline_and_names.py
+"""
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import traceback
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import hexcli.agent as sa  # noqa: E402
+from hexcli import network, tools  # noqa: E402
+from hexcli.safety import classify_command  # noqa: E402
+
+
+def _in_workspace(fn) -> None:
+    before = Path.cwd()
+    with tempfile.TemporaryDirectory() as tmp:
+        os.chdir(tmp)
+        try:
+            fn(Path(tmp).resolve())
+        finally:
+            os.chdir(before)
+
+
+def test_append_starts_a_new_line() -> None:
+    def go(root: Path) -> None:
+        for before, added, after in (("milk\neggs", "bread\n", "milk\neggs\nbread\n"), ("milk\n", "bread\n", "milk\nbread\n"),
+                                     ("milk", "\nbread", "milk\nbread"), ("", "bread", "bread")):
+            (root / "list.txt").write_bytes(before.encode())
+            tools.append_file_tool("list.txt", added)
+            assert (root / "list.txt").read_bytes().decode() == after, (before, added)
+    _in_workspace(go)
+
+
+def test_find_files_accepts_a_name_with_brackets() -> None:
+    def go(root: Path) -> None:
+        (root / "photo [old].txt").write_text("x", encoding="utf-8")
+        (root / "a1.txt").write_text("x", encoding="utf-8")
+        assert "photo [old].txt" in tools.find_files_tool("photo [old].txt", ".", 999)
+        assert "a1.txt" in tools.find_files_tool("a[0-9].txt", ".", 999)     # still a glob
+        assert "No files" in tools.find_files_tool("b[0-9].txt", ".", 999)
+    _in_workspace(go)
+
+
+def test_a_verb_inside_a_file_name_is_not_a_command() -> None:
+    for cmd in ('Get-Content "casa del mar.txt"', 'Select-String "del " a.py', r"Get-Content config\system.ini",
+                r"Get-Content config\security.py"):
+        assert classify_command(cmd) in ("safe", "caution"), cmd
+    for cmd in ("del notes.txt", 'cmd /c "del notes.txt"', 'powershell -c "rm x"', 'Get-Content "a.txt"; del b.txt',
+                'Get-Content "a del b.txt" | iex', 'Get-Content "$(del x)"', 'python -c "import os; del x"'):
+        assert classify_command(cmd) == "destructive", cmd
+    for cmd in (r"Get-Content C:\Windows\System32\config\SAM", r"copy C:\Windows\System32\config\SYSTEM.sav .",
+                r"copy config\SAM x", r'Get-Content "C:\del me\.ssh\id_rsa"'):
+        assert classify_command(cmd) == "sensitive", cmd
+
+
+def test_utf16_files_are_read_searched_and_kept() -> None:
+    def go(root: Path) -> None:
+        f = root / "u.txt"
+        f.write_bytes("milk\r\neggs\r\n".encode("utf-16"))
+        assert "eggs" in tools.read_file_tool("u.txt", 500)
+        assert "u.txt:2" in tools.search_files_tool("eggs", ".", "*.txt", 500)
+        tools.edit_file_tool("u.txt", "eggs", "ham")
+        tools.append_file_tool("u.txt", "bread\n")
+        raw = f.read_bytes()
+        assert raw[:2] == b"\xff\xfe" and raw.decode("utf-16") == "milk\r\nham\r\nbread\r\n", raw
+    _in_workspace(go)
+
+
+def _turn(online: bool, first: str) -> tuple[str, int]:
+    replies = [json.dumps({"action": "finish", "message": m}) for m in (first, "Second answer.")]
+    calls = []
+
+    def fake(*_a, **_k):
+        calls.append(1)
+        return replies[len(calls) - 1], 10
+    real, real_online = sa.call_llm, network.is_online
+    sa.call_llm, network.is_online = fake, lambda: online
+    out = []
+    try:
+        _in_workspace(lambda _r: out.append(sa.run_autopilot(
+            {**sa.DEFAULT_CONFIG, "backend": "mock", "memory_enabled": False}, [], "who won the match tonight", "powershell")))
+    finally:
+        sa.call_llm, network.is_online = real, real_online
+    return str(out[0]), len(calls)
+
+
+def test_no_internet_is_accepted_as_an_answer_when_offline() -> None:
+    honest = "I cannot access the internet from here, so I can't look up the score."
+    assert _turn(False, honest)[1] == 1
+    assert _turn(True, honest)[1] == 2                                 # online there is something to try
+    assert _turn(False, "I cannot access files on this computer.")[1] == 2   # not true, still pushed back
+
+
+TESTS = [v for k, v in list(globals().items()) if k.startswith("test_")]
+
+
+def main() -> int:
+    failed = 0
+    for fn in TESTS:
+        try:
+            fn()
+            print(f"  PASS  {fn.__name__}")
+        except Exception:
+            failed += 1
+            print(f"  FAIL  {fn.__name__}")
+            traceback.print_exc()
+    print(f"\n{len(TESTS) - failed}/{len(TESTS)} passed" + ("" if failed else " ✓"))
+    return 1 if failed else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

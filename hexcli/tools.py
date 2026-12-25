@@ -341,6 +341,16 @@ def missing_path_hint(path: Path) -> str:
         return ""
 
 
+def _encoding(path: Path) -> str:
+    """UTF-16 when the file starts with its mark (Windows PowerShell's `>`, reg
+    export, many Windows logs), else UTF-8. A file is written back the same way."""
+    try:
+        with path.open("rb") as fh:
+            return "utf-16" if fh.read(2) in (b"\xff\xfe", b"\xfe\xff") else "utf-8"
+    except OSError:
+        return "utf-8"
+
+
 def read_file_tool(path_text: str, output_limit: int,
                    offset: int = 0, limit: int = 0) -> str:
     """Read a file. With offset/limit (1-based line numbers), read one page —
@@ -354,7 +364,7 @@ def read_file_tool(path_text: str, output_limit: int,
             f"{path} is a directory, not a file. Use list_directory to see its contents."
         )
     if offset or limit:
-        lines = path.read_text(encoding="utf-8", errors="replace").split("\n")
+        lines = path.read_text(encoding=_encoding(path), errors="replace").split("\n")
         total = len(lines)
         start = max(1, int(offset or 1))
         count = max(1, int(limit or 400))
@@ -382,7 +392,7 @@ def read_file_tool(path_text: str, output_limit: int,
             for chunk in iter(lambda: fh.read(1 << 20), b""):
                 total += chunk.count(b"\n")
     else:
-        content = path.read_text(encoding="utf-8", errors="replace")
+        content = path.read_text(encoding=_encoding(path), errors="replace")
         total = content.count("\n") + 1
     if len(content) <= output_limit and size <= max_bytes:
         ui.tool_event("read", str(path))
@@ -440,7 +450,7 @@ def edit_file_tool(path_text: str, old_string: str, new_string: str) -> str:
             f"old_string and new_string are identical, so nothing changed in {path}. "
             "Put the changed text in new_string, or read_file to see what is there now."
         )
-    content = path.read_text(encoding="utf-8")
+    content = path.read_text(encoding=_encoding(path))
 
     def _apply(replacement: str) -> tuple[str, str]:
         if content.count(old_string) == 1:
@@ -498,14 +508,14 @@ def _not_found_with_content(path: Path, content: str) -> str:
 
 def snapshot_text(path: Path) -> str:
     """The file's text with its line endings as they are on disk, for /undo."""
-    with path.open(encoding="utf-8", newline="") as fh:
+    with path.open(encoding=_encoding(path), newline="") as fh:
         return fh.read()
 
 
 def restore_text(path: Path, text: str) -> None:
     """Write `text` exactly as given, replacing the file in one step."""
     tmp = path.parent / (path.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8", newline="")
+    tmp.write_text(text, encoding=_encoding(path), newline="")
     tmp.replace(path)
 
 
@@ -514,6 +524,8 @@ def _line_ending(path: Path) -> str:
     batch file: cmd.exe can miss a label when the lines end in LF alone."""
     if path.exists():
         raw = path.read_bytes()
+        if _encoding(path) == "utf-16":
+            raw = raw.replace(b"\0", b"")
         crlf = raw.count(b"\r\n")
         if raw.count(b"\n"):
             return "\r\n" if crlf * 2 > raw.count(b"\n") else "\n"
@@ -548,7 +560,9 @@ def append_file_tool(path_text: str, content: str) -> str:
     path = resolve_path(path_text)
     guard_mutation(path, "append_file", _active_config())
     path.parent.mkdir(parents=True, exist_ok=True)
-    existing = path.read_text(encoding="utf-8") if path.exists() else ""
+    existing = path.read_text(encoding=_encoding(path)) if path.exists() else ""
+    if existing and not existing.endswith("\n") and not content.startswith(("\n", "\r\n")):
+        existing += "\n"     # "add bread to the list" must not give "eggsbread"
     _write_text(path, existing + content)
     ui.tool_event("append", f"{path}  ({len(content)} chars)")
     return f"Appended to {path}"
@@ -612,7 +626,7 @@ def search_files_tool(pattern: str, path_text: str, glob_pattern: str, output_li
         except OSError:
             continue
         try:
-            for i, line in enumerate(fp.read_text(encoding="utf-8", errors="replace").splitlines(), 1):
+            for i, line in enumerate(fp.read_text(encoding=_encoding(fp), errors="replace").splitlines(), 1):
                 if compiled.search(line):
                     results.append(f"{fp}:{i}: {line}")
         except (OSError, PermissionError):
@@ -632,6 +646,9 @@ def find_files_tool(glob_pattern: str, path_text: str, output_limit: int) -> str
         raise RuntimeError(f"Invalid glob pattern {glob_pattern!r}: {exc}") from exc
     except (OSError, PermissionError):
         candidates = []
+    if not candidates and "[" in (glob_pattern or ""):
+        # A real name such as "photo [old].txt": brackets are a set of characters to glob.
+        candidates = sorted(search_path.rglob(re.sub(r"\[", "[[]", glob_pattern)))
     for p in candidates:
         if not p.is_file():
             continue

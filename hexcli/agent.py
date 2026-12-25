@@ -511,6 +511,8 @@ REFUSAL_PHRASES = (
     "i'm not able", "i am not able",
     "as an ai", "as a language model",
 )
+# True when offline, and pushing back on it invites an invented answer.
+_NEEDS_WEB = re.compile(r"\b(internet|online|web|real[- ]time|live (data|scores?|info\w*))\b", re.I)
 
 
 # ---------------------------------------------------------------------------
@@ -1420,7 +1422,8 @@ def _run_autopilot_turn(
                     continue
             # Nudge once if the model refused to use tools
             if (step == 0 and not direct_stage
-                    and any(phrase in msg.lower() for phrase in REFUSAL_PHRASES)):
+                    and any(phrase in msg.lower() for phrase in REFUSAL_PHRASES)
+                    and not (_NEEDS_WEB.search(msg) and not network.is_online())):
                 messages.append({"role": "assistant", "content": strip_thinking(raw)})
                 messages.append({
                     "role": "user",

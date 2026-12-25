@@ -48,7 +48,8 @@ _SENSITIVE: list[re.Pattern[str]] = [re.compile(p, re.IGNORECASE) for p in [
     r"[\\/]\.aws\b",
     r"[\\/]\.azure\b",
     r"drivers[\\/]+etc[\\/]+hosts\b",             # hosts-file tampering/recon
-    r"\bconfig[\\/]+(sam|security|system)\b",     # registry hive files
+    r"system32[\\/]+config\b",                    # registry hive files
+    r"\bconfig[\\/]+(sam|security|system)(?![\w.])",  # the same, from inside System32
     r"\breg\s+(save|export)\b.*\b(sam|security|system)\b",
     r"\bntds\.dit\b",
     r"\bvaultcmd\b",                              # Windows credential vault
@@ -128,6 +129,14 @@ def _tier_for_name(name: str) -> str:
     return ""
 
 
+# Commands that only read or print. When every name in a command is one of
+# these, a verb inside a quoted string is a file name or a search term.
+_READERS = frozenset({"get-content", "gc", "type", "cat", "get-childitem", "gci", "ls", "dir", "get-item", "gi",
+                      "test-path", "select-string", "sls", "measure-object", "measure", "select-object", "select",
+                      "sort-object", "sort", "write-output", "echo", "format-list", "format-table"})
+_QUOTED = re.compile(r"'[^']*'|\"[^\"$`]*\"")
+
+
 def classify_command(cmd: str) -> str:
     """Return 'safe', 'caution', 'sensitive', or 'destructive'.
 
@@ -148,6 +157,10 @@ def classify_command(cmd: str) -> str:
     facts = psparse.facts(s)
     if not facts.ok:
         return verdict
+    if (verdict == "destructive" and facts.names and not facts.nonliteral
+            and all(name.lower() in _READERS for name in facts.names)
+            and not any(p.search(_QUOTED.sub("''", s)) for p in _DESTRUCTIVE)):
+        verdict = "sensitive" if any(p.search(s) for p in _SENSITIVE) else "caution"
     for name in facts.names:
         verdict = _worse(verdict, _tier_for_name(name))
     if facts.nonliteral:

@@ -80,8 +80,8 @@ def test_edit_and_append_inside_workspace_allowed() -> None:
     with _Workspace() as (root, _):
         sa.write_file_tool("a.txt", "one")
         sa.edit_file_tool("a.txt", "one", "two")
-        sa.append_file_tool("a.txt", "-three")
-        assert (root / "a.txt").read_text(encoding="utf-8") == "two-three"
+        sa.append_file_tool("a.txt", "three")
+        assert (root / "a.txt").read_text(encoding="utf-8") == "two\nthree"
 
 
 # ---------------------------------------------------------------------------
