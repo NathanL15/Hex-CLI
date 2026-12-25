@@ -27,6 +27,7 @@
   "status_bar": true,
   "user_highlight": true,
   "require_verification": true,
+  "workspace_files": false,
   "workspace_write_scope": true,
   "workspace_write_allow": [],
   "telemetry_enabled": true,
