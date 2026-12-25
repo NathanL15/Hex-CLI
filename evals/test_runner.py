@@ -219,6 +219,9 @@ def test_backend_failures_are_invalid_not_model_failures() -> None:
     # may be excused as a backend problem.
     assert is_backend_failure(urllib.error.HTTPError("u", 400, "Bad", {}, None)) is None
     assert is_backend_failure(ValueError("bad args")) is None
+    # These four say nothing about the model: busy, timed out, or misconfigured.
+    for code in (401, 403, 408, 429):
+        assert is_backend_failure(urllib.error.HTTPError("u", code, "x", {}, None)), code
 
 
 def _trace(final: str, tools: list[str] | None = None) -> Any:

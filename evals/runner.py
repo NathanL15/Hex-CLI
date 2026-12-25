@@ -79,6 +79,9 @@ def run_metadata(config: dict[str, Any]) -> dict[str, Any]:
         pass
     meta["npurun"] = chatlog._npurun_version()
     meta["server"] = chatlog._server_info(config)
+    meta["backend"] = config.get("backend")
+    if config.get("backend") == "openai":
+        meta["base_url"] = (config.get("openai_compatible") or {}).get("base_url")
     meta["qairt"] = os.environ.get("QNN_SDK_ROOT", "")
     meta["rewind_mode"] = os.environ.get("NPURUN_REWIND", "")
     meta["htp_poll"] = os.environ.get("NPURUN_HTP_POLL", "")
@@ -470,7 +473,10 @@ def is_backend_failure(exc: BaseException) -> str | None:
     # HTTPError subclasses URLError, so it MUST be checked first — otherwise a
     # 4xx (our bug) would be excused as an unreachable backend.
     if isinstance(exc, urllib.error.HTTPError):
-        return f"backend HTTP {exc.code}" if exc.code >= 500 else None
+        # 401/403/408/429 are the server refusing or not getting to the
+        # request. The rest of the 4xx range is a bad request, which is ours.
+        refused = exc.code >= 500 or exc.code in (401, 403, 408, 429)
+        return f"backend HTTP {exc.code}" if refused else None
     if isinstance(exc, urllib.error.URLError):
         return f"backend unreachable: {exc.reason}"
     if isinstance(exc, (ConnectionResetError, ConnectionAbortedError, TimeoutError)):
