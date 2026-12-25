@@ -274,57 +274,25 @@ def _handle_backend_failure(config: dict[str, Any], reason: str) -> None:
             sa.cprint("  Restart failed. Relaunch Hex CLI.", sa.C.YELLOW)
 
 
-def _newest_qairt_root() -> str:
-    """The newest QAIRT install under the stack folder, for a restart when
-    the launcher's choice is not in the environment (a bare `python -m
-    hexcli.agent`). Same rule as the launcher: newest version wins."""
-    stack = Path(r"C:\Qualcomm\AIStack")
-
-    def key(p: Path) -> tuple[int, ...]:
-        try:
-            return tuple(int(x) for x in p.name.split("_", 1)[1].split("."))
-        except (IndexError, ValueError):
-            return (0,)
-
-    candidates = sorted(stack.glob("QAIRT_*"), key=key, reverse=True) if stack.exists() else []
-    return str(candidates[0]) if candidates else str(stack / "QAIRT_2.50.0")
-
-
 def restart_backend(config: dict[str, Any]) -> bool:
     """Stop and respawn the local npurun server. Returns True when healthy."""
     model = str(config.get("_npurun_model") or "")
-    if not model:
-        return False
-    exe = Path.home() / ".cargo" / "bin" / "npurun.exe"
-    if not exe.exists():
-        return False
-    try:
-        subprocess.run(["taskkill", "/F", "/IM", "npurun.exe"],
-                       capture_output=True, timeout=15)
-    except Exception:
-        pass
-    time.sleep(2)
-    sdk = Path(os.environ.get("QNN_SDK_ROOT") or _newest_qairt_root())
-    env = os.environ.copy()
-    env["QNN_SDK_ROOT"] = str(sdk)
-    env["ADSP_LIBRARY_PATH"] = str(sdk / "lib" / "hexagon-v73" / "unsigned")
-    env["PATH"] = (f"{sdk / 'bin' / 'aarch64-windows-msvc'};"
-                   f"{sdk / 'lib' / 'aarch64-windows-msvc'};{env.get('PATH', '')}")
-    try:
-        # The launcher owns runtime selection (newest valid QAIRT, and the
-        # Rewind/prefix-reuse mode when SDK >= 2.50 and npurun >= 0.2.0);
-        # a restart must respawn the same server the launcher started.
-        import launcher
-        env = launcher._npurun_env()
-    except Exception:
-        pass
     bind = sa._backend_url(config).split("//")[-1].split("/")[0]
+    if not model or bind.split(":")[0] not in ("127.0.0.1", "localhost"):
+        return False
+    # The launcher owns the choice of binary, SDK and Rewind settings, so a
+    # restart brings up the same server it started, with the same log file.
+    from . import launcher
+    if not launcher.NPURUN_EXE.exists():
+        return False
+    for image in sorted({launcher.NPURUN_EXE.name, "npurun.exe"}):
+        try:
+            subprocess.run(["taskkill", "/F", "/IM", image], capture_output=True, timeout=15)
+        except Exception:
+            pass
+    time.sleep(2)
     try:
-        subprocess.Popen(
-            [str(exe), "serve", "--model", model, "--bind", bind],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            env=env, creationflags=0x00000008,  # DETACHED_PROCESS
-        )
+        launcher._start_npurun_server(model, bind)
     except Exception:
         return False
     with sa.Spinner("restarting"):

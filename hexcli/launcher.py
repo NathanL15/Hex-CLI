@@ -381,9 +381,8 @@ def _write_npurun_config() -> None:
     ok(str(NPURUN_CONFIG))
 
 
-def _start_npurun_server() -> None:
-    cmd = [str(NPURUN_EXE), "serve", "--model", NPURUN_MODEL,
-           "--bind", f"127.0.0.1:{NPURUN_PORT}"]
+def _start_npurun_server(model: str = NPURUN_MODEL, bind: str = f"127.0.0.1:{NPURUN_PORT}") -> None:
+    cmd = [str(NPURUN_EXE), "serve", "--model", model, "--bind", bind]
     log = open(str(NPURUN_LOG), "w", encoding="utf-8")
     subprocess.Popen(cmd, stdout=log, stderr=log, env=_npurun_env(),
                       creationflags=0x00000008)
