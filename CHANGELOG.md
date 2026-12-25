@@ -4,6 +4,22 @@ Full evidence for every claim below — including the experiments that failed �
 lives in `docs/V2_PLAN.md` §14. Numbers are pass^k over repeated live runs on
 the Hexagon NPU, not single-run anecdotes.
 
+## 2.24.2 — unreleased
+
+- Three edits in a row to one file no longer end the turn. The loop guard
+  stopped after three results that read the same, and every edit to a file
+  returns the same "Edited <path>", so the third correct edit counted as
+  being stuck. A call that worked now has to repeat its arguments too.
+  Reading several files with equal contents had the same problem.
+- An answer nested under `args` is shown. Hex printed the last tool output
+  in its place.
+- Removed code nothing called. One command runs every offline suite
+  (`python evals/run_offline.py`), and CI runs them on x64 and ARM64 and
+  installs the built wheel.
+
+Neither fix changes a recorded score: no run in the saved results (about
+10,000) hit either case. A larger model on new tasks did.
+
 ## 2.24.1 — 2026-12-25
 
 A patch: four fixes, no change to what the model reads.
