@@ -4,6 +4,28 @@ Full evidence for every claim below — including the experiments that failed �
 lives in `docs/V2_PLAN.md` §14. Numbers are pass^k over repeated live runs on
 the Hexagon NPU, not single-run anecdotes.
 
+## 2.24.1 — 2026-12-25
+
+A patch: four fixes, no change to what the model reads.
+
+- `write_file`, `edit_file` and `append_file` keep the line endings a file
+  already has. Windows text mode wrote CRLF on every line, so a one-line
+  edit to an LF file showed in git as a change to the whole file. A new
+  file gets LF; a new `.bat` or `.cmd` gets CRLF. `/undo` restores the
+  exact bytes.
+- `hexcli` without `--config` uses the server `hex` starts. It read
+  `shellai.json`, whose generated defaults named Ollama, so it failed
+  unless Ollama was running. A backend you set there yourself still wins.
+- "Restart the model server?" works for installs from pip or the
+  installer. It looked for npurun only in `~/.cargo/bin`, did not stop a
+  downloaded `npurun-arm64.exe`, and discarded the new server's log. With a
+  remote backend it no longer stops the local server.
+- Evals: HTTP 401, 403, 408 and 429 count as invalid runs, not as failures
+  of the model, and results record the backend's URL.
+
+Before the change 11 of the 13 new or extended tests failed. Every offline
+suite passes on Python 3.11 and 3.13.
+
 ## 2.24.0 — 2026-10-11
 
 A minor release: a tool result the model reads changes in the REPL.

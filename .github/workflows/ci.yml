@@ -33,10 +33,10 @@ jobs:
         run: pip install numpy onnxruntime ruff
 
       - name: Syntax compile gate
-        run: python -m compileall hexcli/ evals/ -q
+        run: python -m compileall hexcli/ evals/ training/ -q
 
       - name: ruff check
-        run: ruff check hexcli/ evals/
+        run: ruff check hexcli/ evals/ training/ tools/
 
       - name: Unit tests — v1.1 suite
         run: python evals/test_v11.py
@@ -113,6 +113,12 @@ jobs:
         run: python evals/test_tool_budget.py
       - name: chat log
         run: python evals/test_chatlog.py
+      - name: file line endings
+        run: python evals/test_file_newlines.py
+      - name: default server and restart
+        run: python evals/test_local_server.py
+      - name: training data collection
+        run: python training/test_collect.py
       - name: status bar
         run: python evals/test_statusbar.py
       - name: markdown stream
