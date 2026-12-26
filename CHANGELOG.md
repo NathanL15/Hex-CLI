@@ -1,8 +1,7 @@
 # Changelog
 
-Full evidence for every claim below — including the experiments that failed —
-lives in `docs/V2_PLAN.md` §14. Numbers are pass^k over repeated live runs on
-the Hexagon NPU, not single-run anecdotes.
+Numbers come from repeated live runs on the Hexagon NPU, unless an entry says
+otherwise.
 
 ## Unreleased
 
@@ -12,8 +11,16 @@ the Hexagon NPU, not single-run anecdotes.
   the NPU through Qualcomm's GenieX 0.14, so the QAIRT SDK is no longer needed.
 - The installer, `hexcli --update` and the first `hex` run fetch GenieX and the
   model, check them against a SHA-256 and pick a stopped download back up.
-- An install with the older model keeps using it until `hexcli --update`
-  fetches the new one. `HEX_RUNTIME=npurun` goes back to it.
+- To upgrade, run `pip install -U hexcli` and then `hexcli --update`. Until then
+  an install keeps using the older model, and `HEX_RUNTIME=npurun` goes back to
+  it.
+- On 159 tasks kept out of training and tuning, five runs each, 78.1 % of runs
+  passed, against 33.2 % for 2.24.2. Both ran on cloud GPUs, with the older model
+  at full precision and a lower step limit. Without that limit it could have
+  reached 38 % at most.
+- On the NPU, the release suite of 50 cases went from 476 of 600 runs to 138 of
+  150. The median run went from 6.5 s to 10.0 s because the model thinks first,
+  the mean from 11.2 s to 12.0 s, and the longest from 209 s to 84 s.
 - The model thinks briefly before each step. Hex turns that off when there is
   too little of the window left for the answer, and `geniex.think` turns it off
   for good. Thinking that passes 1,200 tokens without an answer is stopped and

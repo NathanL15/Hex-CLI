@@ -466,6 +466,7 @@ def run_geniex_path() -> int:
                 return _fail("The model server did not start.", f"Log: {geniex.log_path()}")
             time.sleep(0.5)
         if not geniex.load_model(settings):
+            geniex.stop()       # or the next start would find it up and skip the load
             return _fail("The model did not load.", f"Log: {geniex.log_path()}")
     return subprocess.run(
         [sys.executable, "-m", "hexcli.agent", "--config", str(config), *sys.argv[1:]],
@@ -511,6 +512,8 @@ def main() -> int:
             return run_geniex_path()
         if not _npurun_ready():
             return _fail("npurun or the QAIRT SDK was not found.", "Run  hexcli --doctor  for the fix.")
+        if os.environ.get("HEX_RUNTIME", "").strip().lower() != "npurun" and sys.stdout.isatty():
+            print(f"  {dim('A newer model is available. Run  hexcli --update  to get it.')}", flush=True)
         return run_npurun_path()
     except KeyboardInterrupt:
         print()

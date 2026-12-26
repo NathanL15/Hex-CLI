@@ -271,12 +271,27 @@ curl -L -o ~\.shellai\onnx\model_qint8_arm64.onnx https://huggingface.co/sentenc
 curl -L -o ~\.shellai\onnx\tokenizer.json https://huggingface.co/sentence-transformers/all-MiniLM-L6-v2/resolve/main/tokenizer.json
 ```
 
+## Results
+
+Share of runs that passed, judged by what the agent changed or answered:
+
+| | 2.24 (Qwen3-4B) | 3.0 |
+|---|---|---|
+| 159 tasks kept out of training and tuning, 5 runs each, on cloud GPUs | 33 % | 78 % |
+| Release suite, 50 cases, on the NPU | 79 % | 92 % |
+| Median run of the release suite | 6.5 s | 10.0 s |
+
+The older model ran the first set at full precision and with a lower step
+limit, which cost it 5 points at most. The step from 2.24 to 3.0 is the
+fine-tuned model, a much shorter prompt and thinking before each step
+together.
+
 ## Limitations
 
 - A 4B model. It handles small, well-defined edits and questions about a
   codebase. It is not a match for a hosted frontier model on large or vague
   tasks.
-- 4,096 tokens of context. History is compacted often, and long files are
+- 4,096 tokens of context by default. A larger one is not tested. History is compacted often, and long files are
   read in pages.
 - About 17 tokens per second on a Snapdragon X Elite. The model thinks
   briefly before each step, so a step takes several seconds. Set `think` to
@@ -300,7 +315,7 @@ times because the model is not deterministic:
 
 ```powershell
 python evals/cases_smoke.py                        # quick check
-python evals/cases_extended.py --runs 3            # 44 cases
+python evals/cases_extended.py --runs 3            # 50 cases
 python evals/cases_multiturn.py --runs 3 --think-time 15
 python evals/compare.py <before.json> <after.json>
 python evals/gate.py --baseline <base.json> <candidate.json>
@@ -311,8 +326,8 @@ They follow `HEX_RUNTIME`. Restart the NPU server before each suite. The
 runner marks a run invalid when the server failed instead of the model.
 
 `CLAUDE.md` describes the module layout. The paper in `docs/paper/` has the
-hardware measurements, the eval method, and the reasoning behind each
-safety layer. `RELEASING.md` covers how a release is cut.
+eval method, the reasoning behind each safety layer, and the hardware
+measurements of the 2.x versions. `RELEASING.md` covers how a release is cut.
 
 ## License
 

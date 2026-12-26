@@ -8,6 +8,7 @@ Usage: python evals/test_geniex.py
 from __future__ import annotations
 
 import contextlib
+import io
 import json
 import os
 import sys
@@ -249,6 +250,29 @@ def test_the_launcher_and_doctor_name_what_is_missing() -> None:
         assert launcher.main() == 1
         checks = doctor.check_geniex()
         assert checks[0].status == doctor.FAIL and "not found" in checks[0].detail and checks[0].fix == "hexcli --update"
+
+
+def test_a_failed_load_stops_the_server() -> None:
+    """Left up, the next start would skip the load and open a REPL with no model."""
+    with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"HEXCLI_HOME": tmp}), \
+            mock.patch("hexcli.geniex_setup.runtime_ready", return_value=True), \
+            mock.patch.object(geniex, "model_ok", return_value=True), \
+            mock.patch.object(geniex, "is_up", side_effect=[False, True]), \
+            mock.patch.object(geniex, "start"), mock.patch.object(geniex, "load_model", return_value=False), \
+            mock.patch.object(geniex, "stop") as stop, mock.patch.object(launcher, "_hold_window"):
+        assert launcher.run_geniex_path() == 1 and stop.call_count == 1
+
+
+def test_an_install_with_the_older_model_is_told_about_the_new_one() -> None:
+    for runtime, told in (("", True), ("npurun", False)):
+        out = io.StringIO()
+        out.isatty = lambda: True
+        with mock.patch.dict(os.environ, {"HEX_RUNTIME": runtime}), mock.patch.object(geniex, "selected", return_value=False), \
+                mock.patch.object(launcher, "_npurun_ready", return_value=True), mock.patch.object(launcher, "_dress_console_window"), \
+                mock.patch.object(launcher, "run_npurun_path", return_value=0), mock.patch.object(sys, "argv", ["hex"]), \
+                contextlib.redirect_stdout(out):
+            assert launcher.main() == 0
+        assert ("hexcli --update" in out.getvalue()) is told
 
 
 def test_the_repl_restarts_geniex() -> None:

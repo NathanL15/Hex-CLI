@@ -103,6 +103,11 @@ def test_wrong_bytes_are_never_installed() -> None:
         assert not list(Path(d).iterdir())
 
 
+def test_yes_does_not_replace_a_geniex_of_the_users_own() -> None:
+    assert geniex_setup._yes("Install GenieX 0.14.0 from Qualcomm (75 MB)?") and geniex_setup._yes("Download the Hex model (2.6 GB)?")
+    assert not geniex_setup._yes("GenieX 0.3.18 is installed. Replace it with 0.14.0 (75 MB)?")
+
+
 def test_setup_asks_and_a_no_changes_nothing() -> None:
     asked: list[str] = []
     with tempfile.TemporaryDirectory() as d, \

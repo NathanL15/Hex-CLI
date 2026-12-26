@@ -33,14 +33,14 @@ tag pushes and fails when the tag does not equal `v<__version__>`.
 ## The model and GenieX
 
 `hexcli/geniex_setup.py` names both downloads: GenieX's setup from
-Qualcomm's release and the model from the Hex release that first shipped it,
-each with its size and SHA-256.
+Qualcomm's release and the model from a release of its own (`model-r2`), each with its size and SHA-256.
 
-- A new model is a major release. Attach the GGUF to that release in parts
-  under 2 GB (`<file>.1`, `<file>.2`) with `MODEL-LICENSE.txt`, and give the
-  file a new name: an install compares names to know it is out of date.
-- Upload the parts before the release is public, then install from the public
-  files on a clean machine before calling it done.
+- A new model is a major release. Publish the GGUF first, as a prerelease
+  `model-<name>` with the parts under 2 GB (`<file>.1`, `<file>.2`) and
+  `MODEL-LICENSE.txt`. Give the file a new name: an install compares names to
+  know it is out of date. publish.yml skips tags that do not start with `v`.
+- Run the Install check workflow on the branch, which installs from those public
+  files on a clean machine, before the `v` tag exists.
 - A new GenieX version needs the gate below on the NPU. Bump
   `geniex.REQUIRED_GENIEX`, the address, the size and the checksum together.
 - Never move or replace a published model file. Older installs point at it.
@@ -49,7 +49,7 @@ each with its size and SHA-256.
 
 npurun lives in its own repository, [NathanL15/npurun](https://github.com/NathanL15/npurun)
 (branch `hexcli-fork`), with its own tags and releases and the prebuilt
-`npurun-arm64.exe` attached there. Hex CLI releases carry no asset.
+`npurun-arm64.exe` attached there. Hex CLI releases carry the wheel, the source distribution and no binary.
 
 - A fork change ships as a fork release first (`vX.Y.Z` on the fork, binary
   attached, fork CHANGELOG section). It needs no Hex release unless Hex has

@@ -32,13 +32,13 @@ jobs:
           python -c "from hexcli import geniex_setup as g; g.install_runtime(); print('ready', g.runtime_ready())"
           python -c "from hexcli import geniex as g; print(g.find_exe(), g.version()); assert g.version() >= g.REQUIRED_GENIEX"
       - name: The model
-        if: ${{ inputs.model }}
+        if: ${{ inputs.model != false }}
         run: |
           python -m hexcli.geniex_setup --yes
           python -c "from hexcli import geniex_setup as g; assert g.model_current()"
           python -m hexcli.geniex_setup --yes
       - name: The server starts
-        if: ${{ inputs.model }}
+        if: ${{ inputs.model != false }}
         run: python -c "import time; from hexcli import geniex as g; g.start(); time.sleep(15); assert g.is_up(); g.stop()"
       - name: Doctor
         run: |

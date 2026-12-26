@@ -204,7 +204,7 @@ def _handle_library_cmd(query: str) -> None:
             for name, why in left[:10]:
                 sa.cprint(f"  Skipped {name}: {why}", sa.C.YELLOW)
             if len(left) > 10:
-                sa.cprint(f"  Skipped {len(left) - 10} more files.", sa.C.YELLOW)
+                sa.cprint("  Other files were skipped too.", sa.C.YELLOW)
             sa.cprint("  Library updated." if done else "  Nothing was added.", sa.C.DIM)
         elif sub == "remove" and rest:
             sa.cprint("  Removed from the library." if library.remove(rest) else "  That is not in the library.", sa.C.DIM)

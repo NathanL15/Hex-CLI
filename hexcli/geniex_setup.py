@@ -29,7 +29,7 @@ RUNTIME_URL = ("https://github.com/qualcomm/GenieX/releases/download/v0.14.0/"
 RUNTIME_SHA256 = "922268ce4521cf4b860e56af65558a6c11b91c1f8b7bd918457f4485dc8d3a49"
 RUNTIME_SIZE = 74_533_654
 MODEL_FILE = "hex-qwen3.5-4b-r2-q4_0.gguf"
-MODEL_URLS = tuple(f"https://github.com/NathanL15/Hex-CLI/releases/download/v3.0.0/{MODEL_FILE}.{n}" for n in (1, 2))
+MODEL_URLS = tuple(f"https://github.com/NathanL15/Hex-CLI/releases/download/model-r2/{MODEL_FILE}.{n}" for n in (1, 2))
 MODEL_SHA256 = "b3aebe1765239ff6556e32b3bb17bf87cae4c7741379f526b1d2e75fded56379"
 MODEL_SIZE = 2_611_788_384
 
@@ -181,12 +181,17 @@ def ask_on_console(text: str) -> bool:
     return ui.confirm_or_deny(f"  {text} [y/N] ")
 
 
+def _yes(text: str) -> bool:
+    """--yes agrees to downloads, not to replacing a GenieX of the user's own."""
+    return "Replace it" not in text
+
+
 def main(argv: list[str]) -> int:
     if argv not in ([], ["--yes"]):
         print("usage: python -m hexcli.geniex_setup [--yes]")
         return 2
     os.environ.setdefault("PYTHONUTF8", "1")
-    return 0 if ensure((lambda _text: True) if argv else ask_on_console) else 1
+    return 0 if ensure(_yes if argv else ask_on_console) else 1
 
 
 if __name__ == "__main__":
