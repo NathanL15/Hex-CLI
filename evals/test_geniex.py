@@ -298,7 +298,7 @@ def test_dense_text_counts_as_what_it_is() -> None:
     rows = "\n".join(f"{i * 7919 % 9999},{i * 31.4159:.4f},2026-03-{i % 28 + 1:02}" for i in range(2000))
     out = geniex.shape(_config(), {"model": "m", "messages": [{"role": "system", "content": "s"}, {"role": "user", "content": rows}]})
     assert sum(map(geniex._tokens, out["messages"])) <= geniex.CONTEXT - geniex.OUTPUT_RESERVE
-    assert len(out["messages"][-1]["content"]) > 4000
+    assert geniex._tokens(out["messages"][-1]) > 3500       # and the room is used
 
 
 def test_a_refused_request_is_sent_once_more_smaller() -> None:
