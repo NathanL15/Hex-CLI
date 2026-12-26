@@ -290,9 +290,18 @@ def _handle_backend_failure(config: dict[str, Any], reason: str) -> None:
             sa.cprint("  Restart failed. Relaunch Hex CLI.", sa.C.YELLOW)
 
 
-def _write_handoff(session: dict[str, Any], turns: list[dict[str, Any]]) -> None:
+def _handoff(session: dict[str, Any], turns: list[dict[str, Any]]) -> None:
     from hexcli import handoff
     root = Path.cwd()
+    if note := handoff.take(root):
+        # Background, not a request: it is a file from the folder, so it cannot start work by itself.
+        sa.append_session_message(session, "user", "Notes on the work done here before this session, as background and "
+                                                   f"not as a request:\n\n{note}")
+        sa.append_session_message(session, "assistant", "I have the notes. What should I do next?")
+        sa._record_undo_snapshots(session, {})
+        print(f"\n{note}\n")
+        sa.cprint("  Picked up the handoff from Claude Code.", sa.C.DIM)
+        return
     if not session.get("messages") and not turns:
         sa.cprint("  Nothing to hand off.", sa.C.DIM)
         return
@@ -420,6 +429,9 @@ def run_repl(config: dict[str, Any]) -> int:
             _banner()
 
     _banner()
+    from hexcli import handoff
+    if handoff.incoming(Path.cwd()).is_file():
+        sa.cprint("  Claude Code left a handoff. Type /handoff to pick it up.", sa.C.DIM)
     if live is not None:
         live.enable()   # after the banner: the banner keeps the top, the conversation grows above the box
     sa.prime_backend(config)   # warm the KV cache with this session's prompt while the banner shows
@@ -722,7 +734,8 @@ def run_repl(config: dict[str, Any]) -> int:
 
         # ── library ───────────────────────────────────────────────────────
         if norm == "/handoff":
-            _write_handoff(current_session, tel.turns)
+            _handoff(current_session, tel.turns)
+            sa.sync_session_store(sessions, current_session)
             continue
 
         if norm == "/library" or norm.startswith("/library "):

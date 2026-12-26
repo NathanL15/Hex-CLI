@@ -6,9 +6,12 @@ the Hexagon NPU, not single-run anecdotes.
 
 ## Unreleased
 
-- `/handoff` writes `.shellai/handoff.md`: the session's requests and answers,
-  every changed file as a diff against its state before the session, and the
-  calls and turns that failed or stopped. No model is asked.
+- `/handoff` leaves the session for Claude Code in
+  `.shellai/handoff-to-claude.md`: requests and answers, every changed file as
+  a diff against its state before the session, other files changed meanwhile,
+  and the commands and turns that failed or stopped. No model is asked. When
+  Claude Code left `.shellai/handoff-to-hex.md`, `/handoff` loads it into the
+  chat and deletes the file.
 - `/undo` after a greeting or `/help`-style question no longer restores the
   files of the turn before it, and a turn cancelled while the model was writing
   can be undone.

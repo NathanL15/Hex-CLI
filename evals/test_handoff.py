@@ -2,8 +2,12 @@
 """evals/test_handoff.py: the /handoff file. Offline: no model server is needed."""
 from __future__ import annotations
 
+import contextlib
+import io
+import os
 import sys
 import tempfile
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -31,7 +35,7 @@ def test_changes_are_measured_from_before_the_session() -> None:
 def test_failures_and_unfinished_turns_are_listed_once() -> None:
     call = {"tool": "run_command", "args_summary": {"command": "pytest"}, "status": "error"}
     turns = [{"prompt": "run the tests", "completion_status": "stopped early", "tool_calls": [call, call]},
-             {"prompt": "fine", "completion_status": "completed", "tool_calls": [{**call, "status": "ok"}]}]
+             {"prompt": "fine", "completion_status": "completed", "tool_calls": [{"tool": "run_command", "args_summary": {"command": "dir"}, "status": "ok"}]}]
     text = handoff.build(TALK, [], turns, Path.cwd())
     assert "- Stopped early: run the tests" in text and text.count("- Failed `run_command` pytest") == 1, text
     assert ": fine" not in text and "No file is different." in text
@@ -41,23 +45,111 @@ def test_a_clean_session_has_no_failure_section() -> None:
     assert "## Unfinished" not in handoff.build(TALK, [], [], Path.cwd())
 
 
-def test_command_writes_the_file_and_declines_an_empty_session() -> None:
-    import os
-    here, said = os.getcwd(), []
-    cprint = repl.sa.cprint
+def test_a_failure_that_later_worked_is_not_listed() -> None:
+    call = {"tool": "run_command", "args_summary": {"command": "pytest"}}
+    turns = [{"prompt": "x", "completion_status": "completed",
+              "tool_calls": [{**call, "status": "failed"}, {**call, "status": "ok"}]}]
+    assert "## Unfinished" not in handoff.build(TALK, [], turns, Path.cwd())
+    turns[0]["tool_calls"].reverse()
+    assert "- Failed `run_command` pytest" in handoff.build(TALK, [], turns, Path.cwd())
+
+
+def test_a_command_that_exits_with_an_error_counts_as_failed() -> None:
     from hexcli import agent
+    assert agent._FAILED_EXIT_RE.match("Exit code: 1\n") and agent._FAILED_EXIT_RE.match("Exit code: TIMEOUT (5s)")
+    assert not agent._FAILED_EXIT_RE.match("Exit code: 0\nExit code: 1") and not agent._FAILED_EXIT_RE.match("fine")
+
+
+def test_files_a_command_wrote_are_listed_without_the_old_ones() -> None:
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp).resolve()
+        for name in ("old.txt", "made.txt", "edited.txt"):
+            (root / name).write_text("x\n", encoding="utf-8")
+        os.utime(root / "old.txt", (1, 1))
+        start = (datetime.now(UTC) - timedelta(minutes=1)).isoformat()
+        text = handoff.build(TALK, [{str(root / "edited.txt"): "y\n"}], [{"prompt": "x", "timestamp": start}], root)
+        others = text.split("## Also changed")[1]
+        assert "- made.txt" in others and "old.txt" not in text and "- edited.txt" not in others, text
+
+
+def _in_folder(steps) -> None:  # noqa: ANN001
+    from hexcli import agent
+    here, said, saved = os.getcwd(), [], agent.cprint
     agent.cprint = lambda text="", *a, **k: said.append(text)
     with tempfile.TemporaryDirectory() as tmp:
         os.chdir(tmp)
         try:
-            repl._write_handoff({"id": "none", "messages": []}, [])
-            assert said == ["  Nothing to hand off."] and not Path(".shellai").exists()
-            repl._write_handoff({"id": "h", "messages": TALK}, [])
-            assert "Renamed it." in Path(".shellai/handoff.md").read_text(encoding="utf-8")
-            assert said[-1].endswith("handoff.md."), said
+            steps(said)
         finally:
             os.chdir(here)
-            agent.cprint = cprint
+            agent.cprint = saved
+
+
+def test_command_leaves_a_note_and_declines_an_empty_session() -> None:
+    def steps(said: list[str]) -> None:
+        repl._handoff({"id": "none", "messages": []}, [])
+        assert said == ["  Nothing to hand off."] and not Path(".shellai").exists()
+        repl._handoff({"id": "h", "messages": TALK}, [])
+        assert "Renamed it." in Path(".shellai/handoff-to-claude.md").read_text(encoding="utf-8")
+    _in_folder(steps)
+
+
+def test_picking_up_a_note_loads_it_once_and_leaves_nothing_behind() -> None:
+    def steps(said: list[str]) -> None:
+        from hexcli import agent
+        Path(".shellai").mkdir()
+        Path(".shellai/handoff-to-hex.md").write_text("The parser is done; tests are next. " + "x" * 5000, encoding="utf-8")
+        session = {"id": "pick", "messages": []}
+        with contextlib.redirect_stdout(io.StringIO()):
+            repl._handoff(session, [])
+        first, reply = session["messages"]
+        assert "not as a request" in first["content"] and "The parser is done" in first["content"]
+        assert len(first["content"]) < 2300 and reply["role"] == "assistant"
+        assert not Path(".shellai").exists(), "the note is gone, and so is the folder it was alone in"
+        assert agent.pop_undo_snapshots(session) == {}
+        Path(".shellai").mkdir()
+        Path(".shellai/AGENTS.md").write_text("keep", encoding="utf-8")
+        Path(".shellai/handoff-to-hex.md").write_text("again", encoding="utf-8")
+        assert handoff.take(Path.cwd()) == "again" and Path(".shellai/AGENTS.md").exists()
+    _in_folder(steps)
+
+
+def test_the_prompt_loop_announces_a_note_and_runs_both_directions() -> None:
+    """Two real sessions in one folder: the first picks up Claude Code's note, the second leaves one."""
+    import unittest.mock as um
+
+    from hexcli import agent, sessions
+
+    def session(*typed: str) -> str:
+        lines, out = iter(typed), io.StringIO()
+
+        def read(_prompt: str) -> str:
+            try:
+                return next(lines)
+            except StopIteration:
+                raise EOFError from None
+        config = {**agent.DEFAULT_CONFIG, "backend": "mock", "memory_enabled": False, "chat_log_enabled": False,
+                  "status_bar": False, "prompt_split": False, "live_streaming": False}
+        with (um.patch.object(repl.lineedit, "make_reader", lambda *a, **k: read), contextlib.redirect_stdout(out),
+              contextlib.redirect_stderr(out)):
+            assert repl.run_repl(config) == 0
+        return out.getvalue()
+
+    def steps(_said: list[str]) -> None:
+        with um.patch.object(sessions, "HISTORY_PATH", Path("history.json").resolve()):
+            Path(".shellai").mkdir()
+            Path(".shellai/handoff-to-hex.md").write_text("Next: add a test for parse().", encoding="utf-8")
+            Path("n.txt").write_text("one\n", encoding="utf-8")
+            agent.set_mock_responses([
+                '{"action":"edit_file","args":{"path":"n.txt","old_string":"one","new_string":"two"}}',
+                '{"action":"read_file","args":{"path":"n.txt"}}', '{"action":"finish","message":"Changed one to two."}'])
+            text = session("/handoff", "in n.txt change one to two", "/handoff")
+            assert "Next: add a test for parse()." in text, text
+            note = Path(".shellai/handoff-to-claude.md").read_text(encoding="utf-8")
+            assert not Path(".shellai/handoff-to-hex.md").exists()
+            assert "**Asked:** in n.txt change one to two" in note and "-one\n+two" in note, note
+        assert any("Claude Code left a handoff" in x for x in _said) and any("Handoff written" in x for x in _said), _said
+    _in_folder(steps)
 
 
 TESTS = [v for k, v in list(globals().items()) if k.startswith("test_")]

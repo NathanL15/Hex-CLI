@@ -241,6 +241,7 @@ _CODE_EXTENSIONS = (".py", ".ps1", ".js", ".ts", ".mjs", ".cjs", ".json",
                     ".tsx", ".jsx")
 
 
+_FAILED_EXIT_RE = re.compile(r"Exit code: (?!0\b)\S")
 _CHECKED_KINDS = frozenset({*_CODE_EXTENSIONS, ".html", ".htm"})
 
 
@@ -1624,7 +1625,8 @@ def _run_autopilot_turn(
             if config.get("prompt_shape") == "lean" and tool_name not in ("read_file", "run_code", "run_command"):
                 tool_output = _relative_paths(tool_output, cwd)
             if turn:
-                turn.record_tool(tool_name, action.get("args", {}), time.monotonic() - tool_start, "ok")
+                turn.record_tool(tool_name, action.get("args", {}), time.monotonic() - tool_start,
+                                 "failed" if _FAILED_EXIT_RE.match(tool_output) else "ok")
         except (UserCancelled, KeyboardInterrupt):
             raise
         except Exception as exc:

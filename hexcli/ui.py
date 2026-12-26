@@ -693,7 +693,7 @@ HELP_TEXT = textwrap.dedent("""
       /compact                compress the chat history
       /undo                   revert the last exchange, including files it wrote
       /diff                   show what the agent changed this turn
-      /handoff                write what this session did to .shellai\\handoff.md
+      /handoff                leave this session for Claude Code, or pick up what it left
 
     Status
       /context                how full the context is and when it compacts
