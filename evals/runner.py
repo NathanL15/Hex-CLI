@@ -43,8 +43,8 @@ sys.path.insert(0, str(APP_DIR))
 
 import hexcli.agent as sa  # noqa: E402
 from hexcli import cancel as cancel_mod  # noqa: E402
-from hexcli import llm as llm_mod  # noqa: E402
 from hexcli import geniex, memory, paths  # noqa: E402
+from hexcli import llm as llm_mod  # noqa: E402
 
 # Mirror production main(): point the embedder at the local ONNX model so
 # memory-dependent cases are runnable (they mark themselves INVALID when the
