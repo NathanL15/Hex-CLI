@@ -283,10 +283,15 @@ def openai_chat(
         payload["session_id"] = _agent()._CURRENT_SESSION_ID
     if config.get("geniex"):
         payload = geniex.shape(config, payload)
-    resp = http_json_request(
-        f"{base_url}/chat/completions", payload,
-        {"Authorization": f"Bearer {api_key}"}, int(config["timeout_seconds"])
-    )
+    try:
+        resp = http_json_request(
+            f"{base_url}/chat/completions", payload,
+            {"Authorization": f"Bearer {api_key}"}, int(config["timeout_seconds"])
+        )
+    except urllib.error.HTTPError as exc:
+        if exc.code == 400 and (less := geniex.smaller(config)):
+            return openai_chat(less, messages, token_key, json_format=json_format)
+        raise
     choices = resp.get("choices") or []
     if not choices:
         # A 200 with no choices is the server's request watchdog ending a
@@ -433,6 +438,10 @@ def _openai_stream_chat(
         if config.get("geniex"):
             geniex.remember("".join(parts), "".join(thinking))
         return "".join(parts), tok
+    except urllib.error.HTTPError as exc:
+        if exc.code == 400 and (less := geniex.smaller(config)):
+            return _openai_stream_chat(less, messages, token_key, label=label, json_format=json_format)
+        raise
     finally:
         if renderer is not None:
             _end_live_render(renderer)

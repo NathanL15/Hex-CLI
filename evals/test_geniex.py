@@ -14,6 +14,7 @@ import sys
 import tempfile
 import threading
 import traceback
+import urllib.error
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -24,7 +25,7 @@ from hexcli import doctor, geniex, launcher, llm, repl  # noqa: E402
 
 
 def _msg(role: str, n: int, mark: str = "x") -> dict[str, str]:
-    return {"role": role, "content": mark * (n * 4)}
+    return {"role": role, "content": f"{mark} " * n}
 
 
 def _config(url: str = "http://127.0.0.1:1/v1", **more) -> dict:
@@ -60,7 +61,7 @@ def test_thinking_is_a_setting_and_needs_room() -> None:
     payload = {"model": "m", "messages": short, "max_tokens": 4096}
     assert geniex.shape({"geniex": {}}, payload)["enable_think"] is False
     assert geniex.shape({"geniex": {"think": True}}, payload)["enable_think"] is True
-    full = {**payload, "messages": [*short, {"role": "user", "content": "x" * 12800}]}
+    full = {**payload, "messages": [*short, {"role": "user", "content": "x " * 3200}]}
     assert geniex.shape({"geniex": {"think": True}}, full)["enable_think"] is False
 
 
@@ -77,7 +78,7 @@ def test_thinking_is_sent_back_within_a_turn_only() -> None:
         assert geniex.shape({"geniex": {}}, {"model": "m", "messages": turn})["messages"][2]["content"] == first
         later = [*turn, {"role": "assistant", "content": second}, {"role": "user", "content": "next question"}]
         assert geniex.shape(config, {"model": "m", "messages": later})["messages"][2]["content"] == first
-        full = [*turn[:3], {"role": "user", "content": wrap + "x" * 11800 + "</tool_response>"}]
+        full = [*turn[:3], {"role": "user", "content": wrap + "x " * 2900 + "</tool_response>"}]
         assert geniex.shape(config, {"model": "m", "messages": full})["messages"][2]["content"] == first
 
 
@@ -96,6 +97,7 @@ class _Stub(BaseHTTPRequestHandler):
     seen: list[dict] = []
     drop = False            # hang up in the middle of a streamed reply that thinks
     endless = False         # think without end when asked to think
+    refuse = 0              # answer 400 to this many requests first
     prefix = b"data:"       # GenieX leaves out the space npurun sends
 
     def log_message(self, *a) -> None:
@@ -107,6 +109,9 @@ class _Stub(BaseHTTPRequestHandler):
     def do_POST(self) -> None:
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.seen.append(body)
+        if len(self.seen) <= self.refuse:
+            self.send_error(400)
+            return
         if body.get("stream"):
             loops = self.endless and body.get("enable_think")
             deltas = [{"reasoning_content": "hm "}] * (3000 if loops else 2)
@@ -282,6 +287,38 @@ def test_a_last_message_larger_than_the_window_is_cut_to_fit() -> None:
                                                                {"role": "user", "content": "START" + "é" * 20_000 + "END"}]})
     text = out["messages"][-1]["content"]
     assert text.startswith("START") and text.endswith("END") and out["max_tokens"] >= 300, out["max_tokens"]
+
+
+def test_dense_text_counts_as_what_it_is() -> None:
+    """Real counts from the model's own tokenizer. Four characters a token put
+    a file of numbers at a quarter of its size, and the server refused it."""
+    for text, real in (("4821,337.2050,2026-03-14,918273645\n" * 50, 1750), ("invoice482 sensor17 total903 " * 100, 1100),
+                       ("The quick brown fox jumps over the lazy dog. " * 40, 400)):
+        assert 0.8 <= geniex._count(text) / real <= 1.3, (text[:20], geniex._count(text), real)
+    rows = "\n".join(f"{i * 7919 % 9999},{i * 31.4159:.4f},2026-03-{i % 28 + 1:02}" for i in range(2000))
+    out = geniex.shape(_config(), {"model": "m", "messages": [{"role": "system", "content": "s"}, {"role": "user", "content": rows}]})
+    assert sum(map(geniex._tokens, out["messages"])) <= geniex.CONTEXT - geniex.OUTPUT_RESERVE
+    assert len(out["messages"][-1]["content"]) > 4000
+
+
+def test_a_refused_request_is_sent_once_more_smaller() -> None:
+    def go(port: int) -> None:
+        cfg = _config(f"http://127.0.0.1:{port}/v1")
+        ask = [{"role": "user", "content": "word " * 5000}]
+        for send in (llm._openai_stream_chat, llm.openai_chat):
+            _Stub.seen.clear()
+            with mock.patch.object(_Stub, "refuse", 1):
+                assert "hello" in send(cfg, ask, "max_output_tokens")
+            first, second = (len(b["messages"][0]["content"]) for b in _Stub.seen)
+            assert second < first * 0.6
+            _Stub.seen.clear()
+            with mock.patch.object(_Stub, "refuse", 9):
+                try:
+                    send(cfg, ask, "max_output_tokens")
+                    raise AssertionError("a second refusal must be reported")
+                except urllib.error.HTTPError as exc:
+                    assert exc.code == 400 and len(_Stub.seen) == 2
+    _served(go)
 
 
 def test_a_reply_without_thinking_forgets_the_older_thinking() -> None:

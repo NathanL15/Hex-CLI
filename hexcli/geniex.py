@@ -42,8 +42,49 @@ _NO_WINDOW = 0x08000000
 
 # ── the request ──────────────────────────────────────────────────────────
 
+_PIECE = re.compile(r"[^\W\d_]+|\d|\n+|[^\S\n]+|[^\w\s]+|_")
+
+
+def _count(text: str) -> int:
+    """About how many tokens the model reads `text` as. Four characters a
+    token holds for prose only: every digit is a token of its own, so rows of
+    numbers came out at a quarter of their size and overflowed the window."""
+    n = 0
+    for m in _PIECE.finditer(text):
+        t = m.group()
+        size = len(t)
+        if t[0].isdigit() or t[0] == "\n":
+            n += 1
+        elif t.isspace():
+            n += size > 1          # one space belongs to the word after it
+        elif not t.isascii():
+            n += max(1, len(t.encode("utf-8")) // 3)
+        elif t[0].isalpha():
+            n += 1 + (size - 1) // (7 if size <= 20 else 3)
+        else:
+            n += (size + 2) // 3
+    return n
+
+
 def _tokens(message: dict[str, str]) -> int:
-    return len(message["content"].encode("utf-8")) // 4 + 8
+    return _count(message["content"]) + 8
+
+
+def _ends(text: str, budget: int) -> str:
+    """The start and the end of a text, cut to about `budget` tokens."""
+    half = len(text) // 2
+    while half and _count(cut := f"{text[:half]}\n[...]\n{text[len(text) - half:]}") > budget:
+        half = min(half - 1, half * budget // _count(cut))
+    return cut if half > 0 else "[...]"
+
+
+def smaller(config: dict[str, Any]) -> dict[str, Any] | None:
+    """The config for one more try after the server refused a request as too
+    long: the count above is an estimate. None when this was that try."""
+    g = config.get("geniex")
+    if not g or g.get("refused"):
+        return None
+    return {**config, "geniex": {**g, "refused": True, "context": int(g.get("context") or CONTEXT) // 2}}
 
 
 def _with_json_hint(messages: list[dict[str, str]]) -> list[dict[str, str]]:
@@ -71,10 +112,7 @@ def _fit(messages: list[dict[str, str]], budget: int) -> list[dict[str, str]]:
         if kept and _tokens(m) > budget:
             break
         if _tokens(m) > budget:                 # alone larger than the room: its start and its end
-            half = max(0, budget - 12) * 2
-            text = m["content"].encode("utf-8")
-            m = {**m, "content": f"{text[:half].decode('utf-8', 'ignore')}\n[...]\n"
-                                 f"{text[len(text) - half:].decode('utf-8', 'ignore')}"}
+            m = {**m, "content": _ends(m["content"], max(0, budget - 8))}
         budget -= _tokens(m)
         kept.append(m)
     return head + kept[::-1]

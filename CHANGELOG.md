@@ -18,6 +18,9 @@ the Hexagon NPU, not single-run anecdotes.
   model's template expects, so each step reads only what is new. Thinking that
   passes 1,200 tokens without an answer is stopped and the step runs again
   without it; one such reply filled the window for 3.5 minutes.
+- A file of numbers or IDs is counted at its real size before it goes to the
+  model. Four characters a token put it at a quarter of that and the server
+  refused the request. A refused request is sent once more at half the size.
 - `~/.shellai/shellai.json` with only the keys you changed applies to the
   launcher's server too; it was read only when it named a backend.
 - With `HEXCLI_HOME` set, chat logs, input history, memory and your own
