@@ -51,6 +51,12 @@ DEFAULT_CONFIG: dict[str, Any] = {
     # independent A/B runs (Fisher p~=0.017). See docs/V2_PLAN.md §14.15.
     # Opt in only with a bigger-context bundle or a different model.
     "conditional_rules": False,
+    # "full" or "lean": the short prompt, for a model trained on it.
+    "prompt_shape": "full",
+    # Syntax-check a code file right after each edit and put the result in the edit's own output.
+    "auto_verify": False,
+    # Rule numbers left out of the full prompt, for measuring what each is worth.
+    "drop_rules": [],
     "prompt_split": True,
     # Byte-stable system prompt (date/cwd move to the first user message).
     # Precondition for KV prefix reuse; default flips after the A/B.
@@ -156,6 +162,8 @@ _CONFIG_SETTABLE: dict[str, str] = {
     "workspace_files":                "bool",
     "show_diffs":                     "bool",
     "conditional_rules":              "bool",
+    "prompt_shape":                   "str",
+    "auto_verify":                    "bool",
     "prompt_split":                   "bool",
     "prompt_stable_prefix":           "bool",
     "network_access":                 "str",

@@ -241,6 +241,9 @@ _CODE_EXTENSIONS = (".py", ".ps1", ".js", ".ts", ".mjs", ".cjs", ".json",
                     ".tsx", ".jsx")
 
 
+_CHECKED_KINDS = frozenset({*_CODE_EXTENSIONS, ".html", ".htm"})
+
+
 def _select_autopilot_rules(query: str, recent_tools: list[str]) -> set[int]:
     """Which numbered rules belong in this turn's prompt.
 
@@ -285,6 +288,11 @@ def _autopilot_template(query: str, recent_tools: list[str]) -> str:
     # turn there is no active config, and a hardcoded default here would drift
     # from the shipped one silently.
     stable = bool(config.get("prompt_stable_prefix", DEFAULT_CONFIG["prompt_stable_prefix"]))
+    if config.get("prompt_shape") == "lean":
+        return prompts._LEAN_TEMPLATE_STABLE if stable else prompts._LEAN_TEMPLATE
+    if drop := set(config.get("drop_rules") or ()):
+        return ((_AUTOPILOT_HEAD_STABLE if stable else _AUTOPILOT_HEAD)
+                + "".join(_AUTOPILOT_RULES[n] for n in sorted(set(_AUTOPILOT_RULES) - drop)) + _AUTOPILOT_TAIL)
     if not config.get("conditional_rules", DEFAULT_CONFIG["conditional_rules"]):
         return _AUTOPILOT_TEMPLATE_STABLE if stable else _AUTOPILOT_TEMPLATE
     selected = _select_autopilot_rules(query, recent_tools)
@@ -345,7 +353,7 @@ def build_autopilot_prompt(
         prompt += "\n\n    " + _BATCH_SCHEMA
 
     # delegate — inject in outer loop only (not inside a delegate run)
-    if not _in_delegate:
+    if not _in_delegate and (_ACTIVE_CONFIG or {}).get("prompt_shape") != "lean":
         prompt += "\n\n    " + _DELEGATE_SCHEMA
 
     return prompt
@@ -1500,6 +1508,7 @@ def _run_autopilot_turn(
             except Exception:
                 pass
 
+        _checked_ok = False
         ui.tool_header(tool_name)
         tool_start = time.monotonic()
         tool_status = "ok"
@@ -1516,6 +1525,14 @@ def _run_autopilot_turn(
             tool_output = execute_tool_call(
                 {**config, "tool_output_limit": step_limit}, action, shell_exe,
                 launch_requested=_launch_requested)
+            if (config.get("auto_verify") and tool_name in {"edit_file", "write_file", "append_file"}
+                    and Path(tool_path or "").suffix.lower() in _CHECKED_KINDS):
+                try:
+                    checked = verify_syntax_tool(str(tool_path), "", shell_exe)
+                except RuntimeError as exc:      # the edit landed; only the check did not run
+                    checked = f"NOT CHECKED: {exc}"
+                _checked_ok = checked.startswith("OK")
+                tool_output += "\nSyntax check: " + ("OK" if _checked_ok else checked)
             if turn:
                 turn.record_tool(tool_name, action.get("args", {}), time.monotonic() - tool_start, "ok")
         except (UserCancelled, KeyboardInterrupt):
@@ -1557,7 +1574,7 @@ def _run_autopilot_turn(
             _last_test_failure = _test_failure_tail(tool_output)
         _is_error = tool_output.lstrip().startswith("Error:")
         if tool_name in {"edit_file", "write_file", "append_file"} and not _is_error:
-            _unverified_mutation = True
+            _unverified_mutation = not _checked_ok
             _mutated_ok = True
             if tool_path:
                 _changed_paths.append(str(tool_path))
