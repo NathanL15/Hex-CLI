@@ -238,8 +238,35 @@ def _run(fn: Any) -> bool:
         print(f"  ERROR {fn.__name__}: {exc}")
         return False
 
+def test_a_reader_with_a_dangerous_word_in_a_name_does_not_ask() -> None:
+    from hexcli import psparse
+    if not psparse.facts("echo x").ok:
+        return                          # no PowerShell: the text verdict stands
+    for cmd in ("Get-Content 'rm notes.txt'", "Get-ChildItem -Recurse -Force", 'Select-String -Path a.txt -Pattern "del "'):
+        assert sf.classify_command(cmd) in ("safe", "caution"), cmd
+
+
+def test_a_reader_that_can_run_code_still_asks() -> None:
+    """Found in review (2026-12-26): these deleted a file with no prompt."""
+    for cmd in ("Get-ChildItem victim -Recurse -Force -File | Select-Object @{n='x';e={$_.Delete()}}",
+                "echo ([scriptblock]::Create('Remove-Item a.txt').Invoke())",
+                "echo ([Diagnostics.Process]::Start('cmd','/c rd /s /q C:\\data'))",
+                "Get-ChildItem -Recurse -Force | Select-Object @{n='x';e={$_.'Delete'()}}",
+                'echo "$x\'" (gi a.txt).Delete() "\'" \'rm x\'',
+                'echo "$(Remove-Item a.txt)"'):
+        assert sf.classify_command(cmd) in ("destructive", "sensitive"), cmd
+
+
+def test_registry_hives_are_sensitive_and_config_files_are_not() -> None:
+    for name in (r"type config\SAM", r"type config\sam.sav", r"Get-Content C:\Windows\sysnative\config\SAM.LOG1"):
+        assert sf.classify_command(name) == "sensitive", name
+    assert sf.classify_command(r"type config\system.json") == "safe"
+
 
 TESTS = [
+    test_a_reader_with_a_dangerous_word_in_a_name_does_not_ask,
+    test_a_reader_that_can_run_code_still_asks,
+    test_registry_hives_are_sensitive_and_config_files_are_not,
     test_classify_remove_item_destructive,
     test_classify_rm_destructive,
     test_classify_del_destructive,

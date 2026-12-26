@@ -343,15 +343,6 @@ Reply with one JSON object and nothing else: a tool call, or the answer. One ste
 _LEAN_TEMPLATE_STABLE = _LEAN_TEMPLATE.replace("Date: {date}. Working directory: {cwd}. Paths are relative to it.",
                                                "Paths are relative to the working directory.")
 
-# prompt_shape = "note": the same, with a line of working before every action. With thinking off a reply that opens
-# with its conclusion was right less often on questions that need a comparison or a count (2026-12-26).
-_NOTE_TEMPLATE = _LEAN_TEMPLATE.replace('{{"action"', '{{"note":"...","action"').replace(
-    "One step at a time, up to {max_steps}.\n", """One step at a time, up to {max_steps}.
-"note" comes first and the user does not see it: the working that settles this step, in under 40 words. Check each condition, count or value there before you commit to an answer.
-""")
-_NOTE_TEMPLATE_STABLE = _NOTE_TEMPLATE.replace("Date: {date}. Working directory: {cwd}. Paths are relative to it.",
-                                               "Paths are relative to the working directory.")
-
 # Keyword sets for conditional injection heuristics.
 _MEMORY_KW = frozenset({"earlier", "last time", "before", "previously", "you said", "we did", "i told", "last session", "prior session", "what error"})
 _FETCH_KW   = frozenset({"look up", "lookup", "latest version", "documentation", "docs", "check the site", "from the web", "online", "fetch", "download the"})

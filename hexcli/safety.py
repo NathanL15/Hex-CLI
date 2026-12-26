@@ -51,7 +51,7 @@ _SENSITIVE: list[re.Pattern[str]] = [re.compile(p, re.IGNORECASE) for p in [
     r"[\\/]\.azure\b",
     r"drivers[\\/]+etc[\\/]+hosts\b",             # hosts-file tampering/recon
     r"system32[\\/]+config\b",                    # registry hive files
-    r"\bconfig[\\/]+(sam|security|system)(?![\w.])",  # the same, from inside System32
+    r"\bconfig[\\/]+(sam|security|system)(?!\w|\.(?:json|ya?ml|toml|ini|cfg|conf|xml|md|txt|py|js|ts)\b)",  # the same, from inside System32
     r"\breg\s+(save|export)\b.*\b(sam|security|system)\b",
     r"\bntds\.dit\b",
     r"\bvaultcmd\b",                              # Windows credential vault
@@ -138,7 +138,22 @@ _READERS = frozenset({"get-content", "gc", "type", "cat", "get-childitem", "gci"
                       "sort-object", "sort", "write-output", "echo", "format-list", "format-table"})
 # `git.exe status` is `git status`. Bare names only: a path may be any program.
 _TOOL_EXE = re.compile(r"(^|[&|;]\s*)(git|python3?|py|node|npm|pip|ruff)\.exe(?=\s|$)", re.IGNORECASE)
-_QUOTED = re.compile(r"'[^']*'|\"[^\"$`]*\"")
+
+
+def _only_reads(s: str, facts: psparse.Facts) -> bool:
+    """Every command in it reads or prints, and nothing outside its literal
+    text is destructive or could run code: a method call, a script block, a
+    type name. Those are not commands, so the parser does not list them."""
+    if not facts.names or facts.nonliteral or any(ord(c) > 0xFFFF for c in s):   # .NET counts those as two
+        return False
+    if not all(name.lower() in _READERS for name in facts.names):
+        return False
+    rest = list(s)
+    for start, end in facts.strings:
+        rest[start:end] = " " * (end - start)
+    code = "".join(rest)
+    return not re.search(r"[(\[{&`]|::", code) and not any(
+        p.search(code) for p in _DESTRUCTIVE if p.pattern != _FORCE_RECURSE)
 
 
 def classify_command(cmd: str) -> str:
@@ -153,17 +168,16 @@ def classify_command(cmd: str) -> str:
     pattern. `hexcli.psparse` resolves the command names the shell will
     actually run (the agent's shell is `-NoProfile`, so only built-in
     aliases exist) and reports a name that is not a literal at all. The
-    result can only ever be MORE severe than the text verdict: when the
-    parser is unavailable this is exactly the behaviour it always had.
+    result is less severe than the text verdict in one case only, a command
+    that does nothing but read (`_only_reads`): there the word was a file name
+    or a search term. Without the parser the text verdict stands.
     """
     s = _TOOL_EXE.sub(r"\1\2", cmd.strip())
     verdict = _classify_text(s)
     facts = psparse.facts(s)
     if not facts.ok:
         return verdict
-    if (verdict == "destructive" and facts.names and not facts.nonliteral
-            and all(name.lower() in _READERS for name in facts.names)
-            and not any(p.search(_QUOTED.sub("''", s)) for p in _DESTRUCTIVE if p.pattern != _FORCE_RECURSE)):
+    if verdict == "destructive" and _only_reads(s, facts):
         verdict = "sensitive" if any(p.search(s) for p in _SENSITIVE) else "caution"
     for name in facts.names:
         verdict = _worse(verdict, _tier_for_name(name))

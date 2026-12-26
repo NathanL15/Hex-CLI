@@ -460,11 +460,12 @@ def run_geniex_path() -> int:
     settings = json.loads(config.read_text(encoding="utf-8"))
     if not geniex.is_up():
         print(f"  {dim('starting the model server')}", flush=True)
-        geniex.start(settings["geniex"]["context"])
+        server = geniex.start(settings["geniex"]["context"])
         deadline = time.time() + 60
         while not geniex.is_up():
-            if time.time() > deadline:
-                return _fail("The model server did not start within 60 s.", f"Log: {geniex.log_path()}")
+            if server.poll() is not None or time.time() > deadline:
+                geniex.stop()
+                return _fail("The model server did not start.", f"Log: {geniex.log_path()}")
             time.sleep(0.5)
         if not geniex.load_model(settings):
             return _fail("The model did not load.", f"Log: {geniex.log_path()}")

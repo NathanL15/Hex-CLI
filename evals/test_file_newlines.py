@@ -109,6 +109,51 @@ def test_the_loop_takes_exact_snapshots() -> None:
         assert list(snaps.values()) == ["a\r\nb\nc\n"], snaps
     _in_workspace(go)
 
+def test_undo_restores_the_bytes_whatever_the_edit_did_to_the_encoding() -> None:
+    def go(_root: Path) -> None:
+        f = Path("a.txt").resolve()
+        for before, after in ((b"caf\xe9 prix", "cafe prix"), (b"caf\xe9 prix", "caf\u00e9 \u4e2d"),
+                              ("one\r\n".encode("utf-16"), "two"), (b"\x00\xff\x81binary", "text")):
+            f.write_bytes(before)
+            snap = tools.snapshot_text(f)
+            f.unlink()
+            f.write_text(after, encoding="utf-8")
+            tools.restore_text(f, snap)
+            assert f.read_bytes() == before
+        assert [p.name for p in f.parent.iterdir() if p.name.startswith("a.txt")] == ["a.txt"]
+    _in_workspace(go)
+
+
+def test_good_files_in_windows_encodings_pass_the_check() -> None:
+    def go(_root: Path) -> None:
+        for name, raw in (("a.json", b"\xef\xbb\xbf{}"), ("b.json", '{"a": 1}'.encode("utf-16")), ("c.py", b"\xef\xbb\xbfx = 1\n")):
+            Path(name).write_bytes(raw)
+            assert tools.verify_syntax_tool(name, "", "").startswith("OK"), name
+        Path("d.ts").write_text("let a: number = 1", encoding="utf-8")
+        assert tools.verify_syntax_tool("d.ts", "", "").startswith("NOT CHECKED")
+        Path("e.py").write_bytes(b"x = 'caf\xe9'\n")
+        assert tools.verify_syntax_tool("e.py", "", "").startswith("FAIL"), "Python cannot run it either"
+    _in_workspace(go)
+
+
+def test_the_report_after_an_edit_is_fast_and_reads_the_files_encoding() -> None:
+    import time
+
+    from hexcli import diffview
+    lines = [x for i in range(20_000) for x in (f"line {i}", "")]
+    new = [*lines[:20_000], "changed", *lines[20_001:]]
+    start = time.perf_counter()
+    assert diffview.changed_lines("\n".join(lines), "\n".join(new)) == "\nchanged\n"
+    diffview.changed_lines("\n".join(lines), "\n".join(reversed(lines)))
+    assert time.perf_counter() - start < 2
+    assert diffview.changed_lines("a\nb\nc", "a\nc") == "a\nc" and diffview.changed_lines("a", "a") == ""
+    assert diffview.changed_lines("a\na", "a\na\na") == "a\na"
+
+    def go(_root: Path) -> None:
+        Path("w.log").write_bytes("a\r\nb\r\n".encode("utf-16"))
+        assert tools.text_now(Path("w.log")) == "a\nb\n" and tools.text_now(Path("gone")) is None
+    _in_workspace(go)
+
 
 TESTS = [v for k, v in list(globals().items()) if k.startswith("test_")]
 

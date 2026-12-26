@@ -20,6 +20,7 @@ from contextlib import closing
 from pathlib import Path
 
 from hexcli import paths
+from hexcli.tools import _encoding
 
 PASSAGE_CHARS = 800
 MAX_FILE_BYTES = 60_000_000
@@ -100,7 +101,7 @@ def read_document(path: Path) -> Iterator[tuple[str, str]]:
         yield from _office(path)
     else:
         raw = path.read_bytes()
-        text = raw.decode("utf-16" if raw[:2] in (b"\xff\xfe", b"\xfe\xff") else "utf-8-sig", "replace")
+        text = raw.decode(_encoding(path), "replace").removeprefix("\ufeff")
         if kind == ".ipynb":
             text = "\n\n".join("".join(c.get("source", "")) for c in json.loads(text).get("cells", []))
         yield "", _strip_tags(text) if kind in {".html", ".htm"} else text
@@ -111,16 +112,19 @@ def split_passages(text: str) -> list[str]:
     out, cur = [], ""
     for para in re.split(r"\n\s*\n", text.replace("\r\n", "\n")):
         para = re.sub(r"[ \t]+", " ", para).strip()
-        while len(para) > PASSAGE_CHARS:
-            cut = max(para.rfind(". ", 0, PASSAGE_CHARS) + 1, para.rfind("\n", 0, PASSAGE_CHARS))
-            if cut < PASSAGE_CHARS // 2:
-                cut = para.rfind(" ", 0, PASSAGE_CHARS)
-            cut = cut if cut > 0 else PASSAGE_CHARS
+        at = 0
+        while len(para) - at > PASSAGE_CHARS:
+            end = at + PASSAGE_CHARS
+            cut = max(para.rfind(". ", at, end) + 1, para.rfind("\n", at, end))
+            if cut < at + PASSAGE_CHARS // 2:
+                cut = para.rfind(" ", at, end)
+            cut = cut if cut > at else end
             if cur:
                 out.append(cur)
                 cur = ""
-            out.append(para[:cut].strip())
-            para = para[cut:].strip()
+            out.append(para[at:cut].strip())
+            at = cut
+        para = para[at:].strip()
         if cur and len(cur) + len(para) > PASSAGE_CHARS:
             out.append(cur)
             cur = ""
@@ -137,7 +141,7 @@ def _files(root: Path) -> list[Path]:
                   and not any(x.startswith(".") or x.lower() in _SKIP_DIRS for x in p.relative_to(root).parts[:-1]))
 
 
-def add(target: str, on_file=lambda path: None) -> tuple[int, list[tuple[str, str]]]:
+def add(target: str) -> tuple[int, list[tuple[str, str]]]:
     """Index a file or folder. (files now up to date, [(file, why it was left out)]). Unchanged files are kept."""
     root = Path(target).expanduser().resolve()
     if not root.exists():
@@ -152,11 +156,13 @@ def add(target: str, on_file=lambda path: None) -> tuple[int, list[tuple[str, st
             if path not in kept:
                 _forget(db, doc)
         for p in files:
-            on_file(p)
+            old = None
             try:
                 st = p.stat()
                 stamp = f"{st.st_size}:{st.st_mtime_ns}"
                 old = db.execute("SELECT id, stamp FROM docs WHERE path = ?", (str(p),)).fetchone()
+                if old and p != root:        # a file added alone before belongs to its folder now
+                    db.execute("UPDATE docs SET root = ? WHERE id = ?", (str(root), old[0]))
                 if old and old[1] == stamp:
                     done += 1
                     continue
@@ -167,6 +173,8 @@ def add(target: str, on_file=lambda path: None) -> tuple[int, list[tuple[str, st
                     raise ValueError("no text in it")
             except Exception as exc:  # noqa: BLE001 -- one bad document must not lose the folder
                 left.append((p.name, str(exc) or type(exc).__name__))
+                if old and not isinstance(exc, OSError):     # its old text is no longer in it
+                    _forget(db, old[0])
                 continue
             if old:
                 _forget(db, old[0])

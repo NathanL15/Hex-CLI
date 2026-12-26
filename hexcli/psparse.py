@@ -27,6 +27,7 @@ import os
 import queue
 import shutil
 import subprocess
+import tempfile
 import threading
 from dataclasses import dataclass, field
 
@@ -130,6 +131,7 @@ def _start() -> bool:
             [exe, "-NoLogo", "-NoProfile", "-NonInteractive", "-Command", "-"],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
             text=True, encoding="utf-8", errors="replace", env=env,
+            cwd=tempfile.gettempdir(),      # not the user's folder: a process keeps its own from being deleted
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         q: queue.Queue[str] = queue.Queue()

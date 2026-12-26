@@ -14,6 +14,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from hexcli.tools import plain, text_now
+
 _ANSWER_MAX = 600
 _DIFF_MAX = 4000
 _INCOMING_MAX = 2000          # about 500 tokens of a 4K window
@@ -28,16 +30,22 @@ def incoming(root: Path) -> Path:
     return root / ".shellai" / "handoff-to-hex.md"
 
 
-def take(root: Path) -> str:
-    """The note left for Hex, removed from the folder; '' when there is none."""
+def take(root: Path) -> tuple[str, bool]:
+    """The note left for Hex, removed from the folder; '' when there is none.
+    A note too long for the window is read in parts: True while a part waits."""
     path = incoming(root)
     if not path.is_file():
-        return ""
-    text = path.read_text(encoding="utf-8", errors="replace").strip()
+        return "", False
+    text = plain(path.read_text(encoding="utf-8", errors="replace")).strip()
+    if len(text) > _INCOMING_MAX:
+        cut = text.rfind("\n", _INCOMING_MAX // 2, _INCOMING_MAX)
+        cut = cut if cut > 0 else _INCOMING_MAX
+        path.write_text(text[cut:].strip(), encoding="utf-8")
+        return text[:cut].rstrip(), True
     path.unlink()
     with contextlib.suppress(OSError):      # only when nothing else is in it
         path.parent.rmdir()
-    return _cut(text, _INCOMING_MAX)
+    return text, False
 
 
 def _cut(text: str, limit: int) -> str:
@@ -64,7 +72,7 @@ def _changes(first: dict[str, str | None], root: Path) -> list[str]:
     out = []
     for path, before in first.items():
         name, p = _name(path, root), Path(path)
-        after = p.read_text(encoding="utf-8", errors="replace") if p.is_file() else None
+        after = text_now(p)
         old = None if before is None else before.replace("\r\n", "\n")
         if after == old:
             continue

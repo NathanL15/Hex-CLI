@@ -142,6 +142,32 @@ def test_command() -> None:
         assert "Usage" in run("/library add")
         assert "Removed" in run(f"/library remove {root / 'docs'}")
 
+def test_long_text_without_blank_lines_is_cut_quickly() -> None:
+    import time
+    text = "\n".join(f"{i},name {i},value" for i in range(200_000))
+    start = time.perf_counter()
+    parts = library.split_passages(text)
+    assert time.perf_counter() - start < 4 and max(map(len, parts)) <= library.PASSAGE_CHARS
+    assert "".join("".join(parts).split()) == "".join(text.split()), "nothing is lost at a cut"
+
+
+def test_an_emptied_document_and_a_deleted_one_are_forgotten() -> None:
+    with home() as root:
+        lone = root / "docs" / "kiln.md"
+        library.add(str(lone))
+        library.add(str(root / "docs"))
+        assert [r for r, _n in library.roots()] == [str((root / "docs").resolve())]
+        lone.write_text("", encoding="utf-8")
+        library.add(str(root / "docs"))
+        assert library.roots() == []
+
+
+def test_older_windows_text_keeps_its_accents() -> None:
+    with home() as root:
+        (root / "docs" / "fr.txt").write_bytes("La cuisson céramique à haute température dure longtemps.".encode("cp1252"))
+        library.add(str(root / "docs"))
+        assert "céramique" in library.search_library_tool("cuisson longtemps")
+
 
 TESTS = [v for k, v in list(globals().items()) if k.startswith("test_")]
 

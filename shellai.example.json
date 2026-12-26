@@ -22,7 +22,6 @@
   "auto_verify": false,
   "tool_result_tag": false,
   "prefetch_named": false,
-  "drop_rules": [],
   "prompt_split": true,
   "prompt_stable_prefix": false,
   "rich_input": true,

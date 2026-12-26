@@ -66,10 +66,15 @@ def render_diff(before: str | None, after: str, path: str,
 def changed_lines(before: str, after: str, limit: int = 400) -> str:
     """The lines of `after` that differ from `before`, each run with one line of context either side."""
     old, new = before.replace("\r\n", "\n").split("\n"), after.replace("\r\n", "\n").split("\n")
-    parts = []
-    for tag, _a, _b, start, end in difflib.SequenceMatcher(None, old, new, autojunk=False).get_opcodes():
-        if tag != "equal":
-            parts.append("\n".join(new[max(0, start - 1):end + 1]))
+    shorter = min(len(old), len(new))
+    head = next((i for i in range(shorter) if old[i] != new[i]), shorter)
+    tail = next((i for i in range(shorter - head) if old[-1 - i] != new[-1 - i]), shorter - head)
+    a, b = old[head:len(old) - tail], new[head:len(new) - tail]
+    if len(a) * len(b) > 250_000:        # matching takes seconds on a large rewrite, and only `limit` is shown
+        runs = [(0, len(b))]
+    else:
+        runs = [op[3:] for op in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if op[0] != "equal"]
+    parts = ["\n".join(new[max(0, head + start - 1):head + end + 1]) for start, end in runs]
     text = "\n...\n".join(parts)
     return text if len(text) <= limit else text[:limit].rsplit("\n", 1)[0] + "\n..."
 

@@ -29,7 +29,7 @@ def prompt(config: dict, query: str = "fix app.py") -> str:
 
 
 def test_full_prompt_is_the_default() -> None:
-    assert prompt(sa.DEFAULT_CONFIG) == prompt({**sa.DEFAULT_CONFIG, "prompt_shape": "full", "drop_rules": []})
+    assert prompt(sa.DEFAULT_CONFIG) == prompt({**sa.DEFAULT_CONFIG, "prompt_shape": "full"})
     assert "RULES:" in prompt(sa.DEFAULT_CONFIG)
 
 
@@ -48,11 +48,6 @@ def test_lean_stable_prompt_does_not_change_with_the_folder() -> None:
         assert sa.build_autopilot_prompt("C:/a", 15, "x") == sa.build_autopilot_prompt("C:/b", 15, "x")
     finally:
         sa.set_active_config(None)
-
-
-def test_dropped_rules_leave_the_others() -> None:
-    kept = re.findall(r"(?m)^   (\d+)\. ", prompt({**sa.DEFAULT_CONFIG, "drop_rules": [8, 13]}))
-    assert kept == [str(n) for n in range(1, 15) if n not in (8, 13)], kept
 
 
 def _run(replies: list[dict], files: dict[str, str] | None = None, query: str = "make a file", session=None,  # noqa: ANN001
@@ -129,15 +124,6 @@ def test_lean_messages_name_files_relative_to_the_folder() -> None:
     assert sa._relative_paths(rf"Error: File not found: {root}\x.py", root) == "Error: File not found: x.py"
     kept = rf"a.py:3: home = '{root}\data'"
     assert sa._relative_paths(kept, root) == kept, "text from inside a file is never rewritten"
-
-
-def test_a_note_before_the_action_is_read_and_never_shown() -> None:
-    from hexcli import prompts
-    out, seen, _ = _run([{"note": "a.txt is named", "action": "read_file", "args": {"path": "a.txt"}},
-                         {"note": 'x is 41, so "yes"', "action": "finish", "message": "Yes, 41."}],
-                        {"a.txt": "x"}, prompt_shape="note")
-    assert out == "Yes, 41." and "x" in seen[1], (out, seen)
-    assert prompts._NOTE_TEMPLATE.count('{{"note":"...","action"') == prompts._LEAN_TEMPLATE.count('{{"action"')
 
 
 def test_tool_result_wrapper_is_what_the_chat_template_looks_for() -> None:

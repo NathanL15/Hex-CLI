@@ -42,7 +42,7 @@ def test_long_conversations_lose_their_oldest_messages() -> None:
     big = geniex.shape(_config(geniex={"context": 8192}), {"model": "hex/m", "messages": chat, "max_tokens": 4096})
     assert len(big["messages"]) == len(chat) and big["max_tokens"] <= 4096
     alone = geniex.shape(_config(), {"model": "hex/m", "messages": [_msg("user", 9000)]})
-    assert len(alone["messages"]) == 1 and alone["max_tokens"] == 1
+    assert len(alone["messages"]) == 1 and alone["max_tokens"] >= 300
 
 
 def test_json_replies_are_asked_for_in_the_system_message() -> None:
@@ -218,6 +218,28 @@ def test_an_installed_geniex_is_used_only_when_new_enough() -> None:
             assert geniex.find_exe() == own
         with mock.patch.object(geniex, "version", lambda *_: (0, 14, 0)):
             assert geniex.find_exe() == exe
+
+def test_a_last_message_larger_than_the_window_is_cut_to_fit() -> None:
+    out = geniex.shape(_config(), {"model": "m", "messages": [{"role": "system", "content": "s"},
+                                                               {"role": "user", "content": "START" + "é" * 20_000 + "END"}]})
+    text = out["messages"][-1]["content"]
+    assert text.startswith("START") and text.endswith("END") and out["max_tokens"] >= 300, out["max_tokens"]
+
+
+def test_a_reply_without_thinking_forgets_the_older_thinking() -> None:
+    geniex.remember("{}", "old")
+    geniex.remember("{}", "")
+    assert "{}" not in geniex._THOUGHTS
+
+
+def test_config_keeps_choices_from_the_older_model_and_a_broken_file() -> None:
+    with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"HEXCLI_HOME": d}):
+        (Path(d) / "shellai_npurun.json").write_text('{"network_access": "deny", "prompt_shape": "full"}', encoding="utf-8")
+        cfg = json.loads(geniex.write_config().read_text(encoding="utf-8"))
+        assert cfg["network_access"] == "deny" and cfg["prompt_shape"] == "lean"
+        geniex.config_path().write_text("{oops", encoding="utf-8")
+        geniex.write_config()
+        assert (Path(d) / "shellai_geniex.json.bak").read_text(encoding="utf-8") == "{oops"
 
 
 TESTS = [v for k, v in list(globals().items()) if k.startswith("test_")]

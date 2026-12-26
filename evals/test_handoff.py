@@ -105,12 +105,16 @@ def test_picking_up_a_note_loads_it_once_and_leaves_nothing_behind() -> None:
         first, reply = session["messages"]
         assert "not as a request" in first["content"] and "The parser is done" in first["content"]
         assert len(first["content"]) < 2300 and reply["role"] == "assistant"
-        assert not Path(".shellai").exists(), "the note is gone, and so is the folder it was alone in"
+        assert "first part" in said[-1] and Path(".shellai/handoff-to-hex.md").exists(), "the unread part stays"
+        rest = first["content"].split("\n\n", 1)[1]
+        while Path(".shellai").exists():
+            rest += handoff.take(Path.cwd())[0]
+        assert rest.count("x") == 5000 + "The parser is done; tests are next. ".count("x")
         assert agent.pop_undo_snapshots(session) == {}
         Path(".shellai").mkdir()
         Path(".shellai/AGENTS.md").write_text("keep", encoding="utf-8")
         Path(".shellai/handoff-to-hex.md").write_text("again", encoding="utf-8")
-        assert handoff.take(Path.cwd()) == "again" and Path(".shellai/AGENTS.md").exists()
+        assert handoff.take(Path.cwd()) == ("again", False) and Path(".shellai/AGENTS.md").exists()
     _in_folder(steps)
 
 
@@ -148,7 +152,15 @@ def test_the_prompt_loop_announces_a_note_and_runs_both_directions() -> None:
             note = Path(".shellai/handoff-to-claude.md").read_text(encoding="utf-8")
             assert not Path(".shellai/handoff-to-hex.md").exists()
             assert "**Asked:** in n.txt change one to two" in note and "-one\n+two" in note, note
-        assert any("Claude Code left a handoff" in x for x in _said) and any("Handoff written" in x for x in _said), _said
+            assert any("Claude Code left a handoff" in x for x in _said) and any("Handoff written" in x for x in _said), _said
+            _said.clear()
+            agent.set_mock_responses(['{"action":"run_command","args":{"command":"exit 3"}}',
+                                      '{"action":"finish","message":"It failed."}'])
+            session("run exit 3 for me", "/new", "/handoff")
+            assert any("Nothing to hand off" in x for x in _said), "the earlier session is not handed off"
+            with um.patch.object(handoff, "take", side_effect=PermissionError("in use")):
+                session("/handoff")
+            assert any("The handoff failed: in use" in x for x in _said), _said
     _in_folder(steps)
 
 

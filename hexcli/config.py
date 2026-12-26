@@ -59,8 +59,6 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "tool_result_tag": False,
     # Read the files a request names before the model's first reply.
     "prefetch_named": False,
-    # Rule numbers left out of the full prompt, for measuring what each is worth.
-    "drop_rules": [],
     "prompt_split": True,
     # Byte-stable system prompt (date/cwd move to the first user message).
     # Precondition for KV prefix reuse; default flips after the A/B.

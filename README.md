@@ -203,9 +203,9 @@ doing so.
 
 ## Configuration
 
-Config is optional. `~\.shellai\shellai.json` and `.shellai/config.json`
+Config is optional. `~\.shellai\shellai_geniex.json` and `.shellai/config.json`
 in a project are merged over the defaults, so you only write the keys you
-change. The ones people change:
+change. (`shellai.json` is read instead when it names another backend.) The ones people change:
 
 | Key | Default | Effect |
 |---|---|---|

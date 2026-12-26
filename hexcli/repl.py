@@ -212,6 +212,8 @@ def _handle_library_cmd(query: str) -> None:
             print(f"\n{library.search_library_tool(rest, 5)}\n")
         else:
             print("  Usage: /library [list|add <path>|remove <path>|search <words>]")
+    except KeyboardInterrupt:
+        sa.cprint("  Cancelled.", sa.C.DIM)
     except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
         sa.cprint(f"  {exc}", sa.C.YELLOW)
 
@@ -293,24 +295,22 @@ def _handle_backend_failure(config: dict[str, Any], reason: str) -> None:
 def _handoff(session: dict[str, Any], turns: list[dict[str, Any]]) -> None:
     from hexcli import handoff
     root = Path.cwd()
-    if note := handoff.take(root):
+    note, more = handoff.take(root)
+    if note:
         # Background, not a request: it is a file from the folder, so it cannot start work by itself.
         sa.append_session_message(session, "user", "Notes on the work done here before this session, as background and "
                                                    f"not as a request:\n\n{note}")
         sa.append_session_message(session, "assistant", "I have the notes. What should I do next?")
         sa._record_undo_snapshots(session, {})
         print(f"\n{note}\n")
-        sa.cprint("  Picked up the handoff from Claude Code.", sa.C.DIM)
+        sa.cprint("  Picked up the first part of the handoff. Run /handoff again for the rest." if more
+                  else "  Picked up the handoff from Claude Code.", sa.C.DIM)
         return
     if not session.get("messages") and not turns:
         sa.cprint("  Nothing to hand off.", sa.C.DIM)
         return
     text = handoff.build(session.get("messages", []), sa._SESSION_UNDO_STACK.get(session.get("id", ""), []), turns, root)
-    try:
-        path = handoff.write(text, root)
-    except OSError as exc:
-        sa.cprint(f"  Could not write the handoff: {exc}", sa.C.YELLOW)
-        return
+    path = handoff.write(text, root)
     sa.cprint(f"  Handoff written to {path.relative_to(root)}.", sa.C.DIM)
 
 
@@ -393,6 +393,7 @@ def run_repl(config: dict[str, Any]) -> int:
     sessions = sa.load_history_store(config)
     current_session = sa.create_session()
     tel = telemetry.SessionTelemetry(config)
+    session_start = 0            # the turns before it belong to an earlier session
     clog = chatlog.ChatLog(config, version=sa.VERSION)
 
     ui.disable_quick_edit()
@@ -590,11 +591,7 @@ def run_repl(config: dict[str, Any]) -> int:
             if not snaps:
                 sa.cprint("  No file changes in the last turn.", sa.C.DIM)
             else:
-                def _read_now(p: str) -> str | None:
-                    path_obj = Path(p)
-                    return path_obj.read_text(encoding="utf-8", errors="replace") \
-                        if path_obj.exists() else None
-                print(diffview.render_turn_diffs(snaps, _read_now))
+                print(diffview.render_turn_diffs(snaps, lambda p: sa.tools.text_now(Path(p))))
             continue
 
         # ── context: just the numbers that decide the next turn ───────────
@@ -643,7 +640,7 @@ def run_repl(config: dict[str, Any]) -> int:
             # cleared long conversation stays clear.
             _fresh_screen(with_banner=live is None or live.banner_visible)
             sa.sync_session_store(sessions, current_session)
-            current_session = sa.create_session()
+            current_session, session_start = sa.create_session(), len(tel.turns)
             sa.cprint("  Chat history cleared.", sa.C.DIM)
             if live is not None:
                 live.resume()
@@ -653,7 +650,7 @@ def run_repl(config: dict[str, Any]) -> int:
         if norm == "/new":
             _fresh_screen(with_banner=True)   # a new session starts the way the program does
             sa.sync_session_store(sessions, current_session)
-            current_session = sa.create_session()
+            current_session, session_start = sa.create_session(), len(tel.turns)
             sa.cprint("  New session started.", sa.C.DIM)
             if live is not None:
                 live.resume()
@@ -671,7 +668,7 @@ def run_repl(config: dict[str, Any]) -> int:
             if idx < 0 or idx >= len(sessions):
                 sa.cprint("  No session with that number.", sa.C.YELLOW)
                 continue
-            current_session = sessions[idx]
+            current_session, session_start = sessions[idx], len(tel.turns)
             # Show what was resumed: the conversation, reprinted, then the notice.
             if live is not None:
                 live.screen_cleared()
@@ -738,7 +735,10 @@ def run_repl(config: dict[str, Any]) -> int:
 
         # ── library ───────────────────────────────────────────────────────
         if norm == "/handoff":
-            _handoff(current_session, tel.turns)
+            try:
+                _handoff(current_session, tel.turns[session_start:])
+            except OSError as exc:
+                sa.cprint(f"  The handoff failed: {exc}", sa.C.YELLOW)
             sa.sync_session_store(sessions, current_session)
             continue
 

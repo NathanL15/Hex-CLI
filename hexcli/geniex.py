@@ -1,9 +1,9 @@
 """hexcli.geniex: Qwen3.5-4B on the Hexagon NPU through Qualcomm's GenieX.
 
 npurun runs Genie bundles; Qwen3.5 has none, only a GGUF for GenieX's
-llama.cpp runtime. `HEX_RUNTIME=npurun` goes back to the older model. The server is Hex's own
-copy, on its own port and data directory, so an installed GenieX and its
-models are left alone.
+llama.cpp runtime. `HEX_RUNTIME=npurun` goes back to the older model. The
+server has its own port and data directory, so a GenieX the user runs and
+its models are left alone.
 
 GenieX serves plain OpenAI chat. What npurun does to a request before the
 model sees it (a JSON reminder on the system message, dropping the oldest
@@ -69,6 +69,11 @@ def _fit(messages: list[dict[str, str]], budget: int) -> list[dict[str, str]]:
     for m in reversed(rest):
         if kept and _tokens(m) > budget:
             break
+        if _tokens(m) > budget:                 # alone larger than the room: its start and its end
+            half = max(0, budget - 12) * 2
+            text = m["content"].encode("utf-8")
+            m = {**m, "content": f"{text[:half].decode('utf-8', 'ignore')}\n[...]\n"
+                                 f"{text[len(text) - half:].decode('utf-8', 'ignore')}"}
         budget -= _tokens(m)
         kept.append(m)
     return head + kept[::-1]
@@ -80,6 +85,7 @@ _THOUGHTS: dict[str, str] = {}      # a reply of this turn -> the thinking in fr
 def remember(reply: str, thinking: str) -> None:
     if len(_THOUGHTS) > 64:
         _THOUGHTS.clear()
+    _THOUGHTS.pop(reply.strip(), None)       # the same words may have had other thinking before
     if reply.strip() and thinking.strip():
         _THOUGHTS[reply.strip()] = thinking.strip()
 
@@ -207,11 +213,15 @@ def add_model(gguf: Path, name: str | None = None) -> Path:
         except OSError:
             shutil.copyfile(gguf, part)
         part.replace(target)
-    for old in folder.glob("*.gguf"):
-        if old != target:
-            old.unlink()
+    listing = folder / "geniex.json"
+    try:
+        before = folder / json.loads(listing.read_text(encoding="utf-8"))["ModelFile"]["Q4_0"]["Name"]
+    except (OSError, ValueError, KeyError, TypeError):
+        before = target
+    if before != target and before.parent == folder:
+        before.unlink(missing_ok=True)
     none = {"Name": "", "Downloaded": False, "Size": 0}
-    (folder / "geniex.json").write_text(json.dumps({
+    listing.write_text(json.dumps({
         "Name": name, "ModelName": name.split("/")[-1], "ModelType": "llm", "PluginId": "llama_cpp",
         "ModelFile": {"Q4_0": {"Name": target.name, "Downloaded": True, "Size": target.stat().st_size}},
         "MMProjFile": none, "TokenizerFile": none, "ExtraFiles": []}), encoding="utf-8")
@@ -246,6 +256,19 @@ def is_up(timeout: float = 2) -> bool:
     return any(i == model_name() or i.startswith(model_name() + ":") for i in ids)
 
 
+_CARRIED = ("network_access", "workspace_write_scope", "workspace_write_allow", "autopilot_confirm_destructive",
+            "memory_enabled", "show_diffs", "status_bar", "side_padding", "rich_input", "user_highlight")
+
+
+def _older_choices() -> dict[str, Any]:
+    """What the user set for the npurun model that has nothing to do with the model."""
+    try:
+        old = json.loads(paths.runtime_config_path().read_text(encoding="utf-8"))
+        return {k: old[k] for k in _CARRIED if k in old}
+    except (OSError, ValueError, TypeError):
+        return {}
+
+
 def write_config() -> Path:
     """The backend wiring. Keys the user set in the file are kept."""
     cfg: dict[str, Any] = {
@@ -262,8 +285,11 @@ def write_config() -> Path:
     try:
         old = json.loads(path.read_text(encoding="utf-8"))
         cfg.update(old if isinstance(old, dict) else {})
-    except (OSError, ValueError):
-        pass
+    except OSError:
+        cfg.update(_older_choices())
+    except ValueError:
+        path.replace(path.with_name(path.name + ".bak"))
+        print(f"  {path.name} was not valid JSON and was moved to {path.name}.bak.")
     context = int((cfg.get("geniex") or {}).get("context") or CONTEXT)
     cfg.update({
         "backend": "openai", "model": model_name(),
@@ -280,13 +306,14 @@ def _pid_path() -> Path:
     return paths.data_dir() / "geniex_server.pid"
 
 
-def start(context: int = CONTEXT) -> None:
+def start(context: int = CONTEXT) -> subprocess.Popen[bytes]:
     cmd = [str(find_exe()), "serve", "--host", f"127.0.0.1:{PORT}", "--compute", "npu", "--nctx", str(context),
            "--think=false", "--keepalive", "3600", "--log", "warn", "--skip-update"]
     with log_path().open("w", encoding="utf-8") as log:
         p = subprocess.Popen(cmd, stdin=subprocess.DEVNULL, stdout=log, stderr=log, env=env(),
                              creationflags=_NO_WINDOW)
     _pid_path().write_text(str(p.pid), encoding="utf-8")
+    return p
 
 
 def stop() -> None:

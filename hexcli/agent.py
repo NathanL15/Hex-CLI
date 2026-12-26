@@ -289,13 +289,8 @@ def _autopilot_template(query: str, recent_tools: list[str]) -> str:
     # turn there is no active config, and a hardcoded default here would drift
     # from the shipped one silently.
     stable = bool(config.get("prompt_stable_prefix", DEFAULT_CONFIG["prompt_stable_prefix"]))
-    if config.get("prompt_shape") == "note":
-        return prompts._NOTE_TEMPLATE_STABLE if stable else prompts._NOTE_TEMPLATE
     if config.get("prompt_shape") == "lean":
         return prompts._LEAN_TEMPLATE_STABLE if stable else prompts._LEAN_TEMPLATE
-    if drop := set(config.get("drop_rules") or ()):
-        return ((_AUTOPILOT_HEAD_STABLE if stable else _AUTOPILOT_HEAD)
-                + "".join(_AUTOPILOT_RULES[n] for n in sorted(set(_AUTOPILOT_RULES) - drop)) + _AUTOPILOT_TAIL)
     if not config.get("conditional_rules", DEFAULT_CONFIG["conditional_rules"]):
         return _AUTOPILOT_TEMPLATE_STABLE if stable else _AUTOPILOT_TEMPLATE
     selected = _select_autopilot_rules(query, recent_tools)
@@ -356,7 +351,7 @@ def build_autopilot_prompt(
         prompt += "\n\n    " + _BATCH_SCHEMA
 
     # delegate — inject in outer loop only (not inside a delegate run)
-    if not _in_delegate and (_ACTIVE_CONFIG or {}).get("prompt_shape") not in ("lean", "note"):
+    if not _in_delegate and (_ACTIVE_CONFIG or {}).get("prompt_shape") != "lean":
         prompt += "\n\n    " + _DELEGATE_SCHEMA
 
     return prompt
@@ -1197,10 +1192,7 @@ def _tool_message(config: dict[str, Any], output: str) -> str:
 
 
 def _text_now(path: Any) -> str:
-    try:
-        return resolve_path(str(path)).read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return ""
+    return tools.text_now(resolve_path(str(path))) or ""
 
 
 def _check_change(path: str, before: str, shell_exe: str) -> tuple[str, bool]:
@@ -1624,7 +1616,7 @@ def _run_autopilot_turn(
             if config.get("auto_verify") and tool_name in _MUTATING_TOOLS and tool_path:
                 report, _checked_ok = _check_change(str(tool_path), _before, shell_exe)
                 tool_output += report
-            if config.get("prompt_shape") in ("lean", "note") and tool_name not in ("read_file", "run_code", "run_command"):
+            if config.get("prompt_shape") == "lean" and tool_name not in ("read_file", "run_code", "run_command"):
                 tool_output = _relative_paths(tool_output, cwd)
             if turn:
                 turn.record_tool(tool_name, action.get("args", {}), time.monotonic() - tool_start,
@@ -1633,7 +1625,7 @@ def _run_autopilot_turn(
             raise
         except Exception as exc:
             tool_output = f"Error: {exc}"
-            if config.get("prompt_shape") in ("lean", "note"):
+            if config.get("prompt_shape") == "lean":
                 tool_output = _relative_paths(tool_output, cwd)
             tool_status = "error"
             ui.tool_error(str(exc))

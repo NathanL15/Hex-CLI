@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import ast
 import codecs
+import contextlib
 import difflib
 import itertools
 import json
@@ -549,26 +550,48 @@ def _not_found_with_content(path: Path, content: str) -> str:
     )
 
 
-def snapshot_text(path: Path) -> str:
-    """The file's text with its line endings as they are on disk, for /undo."""
-    with path.open(encoding=_encoding(path), newline="") as fh:
-        return fh.read()
+class Snapshot(str):
+    """A file's text, line endings as on disk, with the bytes it came from.
+    /undo writes the bytes: the edit may have changed the encoding."""
+    raw: bytes
+
+
+def snapshot_text(path: Path) -> Snapshot:
+    raw = path.read_bytes()
+    snap = Snapshot(raw.decode(_encoding(path), errors="replace"))
+    snap.raw = raw
+    return snap
+
+
+def text_now(path: Path) -> str | None:
+    """The file's text for showing, in its own encoding; None when it is gone."""
+    try:
+        return path.read_text(encoding=_encoding(path), errors="replace")
+    except OSError:
+        return None
 
 
 def restore_text(path: Path, text: str) -> None:
     """Write `text` exactly as given, replacing the file in one step."""
-    tmp = path.parent / (path.name + ".tmp")
+    if isinstance(text, Snapshot):
+        raw = text.raw
+    else:
+        try:
+            raw = text.encode(_encoding(path))
+        except UnicodeEncodeError:       # the old code page has no such character
+            raw = text.encode("utf-8")
+    tmp = path.with_name(f"{path.name}.{os.getpid()}.hextmp")
     try:
-        tmp.write_text(text, encoding=_encoding(path), newline="")
-    except UnicodeEncodeError:       # the old code page has no such character
-        tmp.write_text(text, encoding="utf-8", newline="")
-    try:
+        tmp.write_bytes(raw)
         tmp.replace(path)
     except PermissionError as exc:
         tmp.unlink(missing_ok=True)
         read_only = path.exists() and not path.stat().st_mode & stat.S_IWRITE
         why = "the file is read-only" if read_only else "another program may have it open"
         raise PermissionError(f"Access denied: {path} was not changed; {why}.") from exc
+    except OSError:
+        tmp.unlink(missing_ok=True)
+        raise
 
 
 def _line_ending(path: Path) -> str:
@@ -738,10 +761,11 @@ def _verify_python_syntax(path: Path) -> tuple[bool, str]:
         size = 0
     if size > _VERIFY_MAX_BYTES:
         return True, f"OK: skipped (file too large: {size} bytes)"
-    source = path.read_text(encoding="utf-8", errors="replace")
     try:
-        ast.parse(source, filename=str(path))
+        ast.parse(path.read_bytes(), filename=str(path))     # bytes: Python's own rules for a BOM and the encoding
         return True, "OK: no syntax errors"
+    except ValueError as exc:                                # Python 3.11's answer to a NUL byte
+        return False, f"FAIL: {exc}"
     except SyntaxError as exc:
         return False, f"FAIL: line {exc.lineno}, col {exc.offset}: {exc.msg}"
 
@@ -753,7 +777,7 @@ def _verify_json_syntax(path: Path) -> tuple[bool, str]:
         size = 0
     if size > _VERIFY_MAX_BYTES:
         return True, f"OK: skipped (file too large: {size} bytes)"
-    source = path.read_text(encoding="utf-8", errors="replace")
+    source = path.read_text(encoding=_encoding(path), errors="replace").removeprefix("\ufeff")
     try:
         json.loads(source)
         return True, "OK: valid JSON"
@@ -784,6 +808,8 @@ def _verify_powershell_syntax(path: Path, shell_exe: str) -> tuple[bool, str]:
 
 
 def _verify_node_syntax(path: Path) -> tuple[bool, str]:
+    if path.suffix.lower() in {".ts", ".tsx", ".jsx"}:
+        return True, f"OK: skipped (node cannot check {path.suffix} files)"
     node = shutil.which("node")
     if not node:
         return True, f"OK: skipped (no checker available for {path.suffix} — node not found on PATH)"
@@ -973,7 +999,7 @@ def verify_syntax_tool(path_text: str, language: str, shell_exe: str) -> str:
     elif lang == "python":
         ok, detail = _verify_python_syntax(path)
         if ok and not detail.startswith("OK: skipped"):
-            undefined = undefined_python_names(path.read_text(encoding="utf-8", errors="replace"))
+            undefined = undefined_python_names(path.read_text(encoding="utf-8-sig", errors="replace"))
             if undefined:
                 ok, detail = False, "FAIL: parsed, cross-referenced: references undefined name(s): " + ", ".join(undefined)
             else:
@@ -1134,6 +1160,10 @@ def _script_policy() -> list[str]:
                     continue
     except ImportError:
         return []
+    for docs in (_HOME / "Documents", Path(os.environ.get("OneDrive") or _HOME) / "Documents"):
+        with contextlib.suppress(OSError):       # where PowerShell 7 keeps a user's choice
+            if "ExecutionPolicy" in (docs / "PowerShell" / "powershell.config.json").read_text(encoding="utf-8-sig"):
+                return []
     return ["-ExecutionPolicy", "RemoteSigned"]
 
 
