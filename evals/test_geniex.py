@@ -7,6 +7,7 @@ Usage: python evals/test_geniex.py
 """
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import sys
@@ -93,6 +94,8 @@ def test_the_draft_head_is_used_when_the_config_names_it() -> None:
 
 class _Stub(BaseHTTPRequestHandler):
     seen: list[dict] = []
+    endless = False         # think without end when asked to think
+    prefix = b"data:"       # GenieX leaves out the space npurun sends
 
     def log_message(self, *a) -> None:
         pass
@@ -104,8 +107,12 @@ class _Stub(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.seen.append(body)
         if body.get("stream"):
-            data = b"".join(b"data: " + json.dumps({"choices": [{"delta": {"content": t}}]}).encode() + b"\n\n"
-                            for t in ("he", "llo")) + b"data: [DONE]\n\n"
+            loops = self.endless and body.get("enable_think")
+            deltas = [{"reasoning_content": "hm "}] * (3000 if loops else 2)
+            deltas += [] if loops else [{"content": "he"}, {"content": "llo"}]
+            chunks = [{"choices": [{"delta": d, "finish_reason": None}]} for d in deltas]
+            chunks.append({"choices": [{"delta": {}, "finish_reason": "length" if loops else "stop"}]})
+            data = b"".join(self.prefix + json.dumps(c).encode() + b"\n\n" for c in chunks) + self.prefix + b"[DONE]\n\n"
             self._raw(data, "text/event-stream")
         else:
             self._send({"choices": [{"message": {"content": "hello"}, "finish_reason": "stop"}]})
@@ -118,7 +125,8 @@ class _Stub(BaseHTTPRequestHandler):
         self.send_header("Content-Type", kind)
         self.send_header("Content-Length", str(len(data)))
         self.end_headers()
-        self.wfile.write(data)
+        with contextlib.suppress(OSError):      # the reader may have hung up
+            self.wfile.write(data)
 
 
 def _served(fn) -> None:
@@ -142,6 +150,29 @@ def test_both_transports_send_the_shaped_request() -> None:
         plain = {k: v for k, v in _config(f"http://127.0.0.1:{port}/v1").items() if k != "geniex"}
         llm.call_llm(plain, [{"role": "user", "content": "q"}], "max_output_tokens", json_format=True)
         assert "enable_think" not in _Stub.seen[-1] and _Stub.seen[-1]["response_format"]   # npurun: as before
+    _served(go)
+
+
+def test_streams_with_and_without_the_space_are_read() -> None:
+    def go(port: int) -> None:
+        for prefix in (b"data:", b"data: "):
+            with mock.patch.object(_Stub, "prefix", prefix):
+                text, tokens = llm.call_llm(_config(f"http://127.0.0.1:{port}/v1"), [{"role": "user", "content": "q"}],
+                                            "max_output_tokens", json_format=True)
+            assert (text, tokens, llm.LAST_FINISH_REASON) == ("hello", 2, "stop")
+            assert geniex._THOUGHTS["hello"] == "hm hm"
+    _served(go)
+
+
+def test_endless_thinking_is_stopped_and_answered_without() -> None:
+    def go(port: int) -> None:
+        for stream in (True, False):
+            _Stub.seen.clear()
+            cfg = _config(f"http://127.0.0.1:{port}/v1", use_streaming=stream, geniex={"model": "hex/m", "think": True})
+            with mock.patch.object(_Stub, "endless", True):
+                text, _ = llm.call_llm(cfg, [{"role": "user", "content": "q"}], "autopilot_max_output_tokens", json_format=True)
+            assert text == "hello" and [b["enable_think"] for b in _Stub.seen] == [True, False]
+            assert cfg["geniex"]["think"] is True       # the next step thinks again
     _served(go)
 
 

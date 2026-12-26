@@ -15,7 +15,9 @@ the Hexagon NPU, not single-run anecdotes.
 - The model thinks briefly before each step. Hex turns that off for a request
   that leaves too little of the window for the answer; `geniex.think` is the
   setting. Within a turn the thinking goes back with the reply it led to, as the
-  model's template expects, so each step reads only what is new.
+  model's template expects, so each step reads only what is new. Thinking that
+  passes 1,200 tokens without an answer is stopped and the step runs again
+  without it; one such reply filled the window for 3.5 minutes.
 - `~/.shellai/shellai.json` with only the keys you changed applies to the
   launcher's server too; it was read only when it named a backend.
 - Deleting through an object asks first: `Get-ChildItem | % Delete` was

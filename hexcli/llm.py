@@ -351,10 +351,13 @@ def _openai_stream_chat(
         finally:
             line_q.put(None)
 
+    global LAST_FINISH_REASON
     parts: list[str] = []
     thinking: list[str] = []
+    endless = False
+    dropped: BaseException | None = None
     tok = 0
-    renderer = _make_live_renderer(config, label)
+    renderer = _make_live_renderer(config, label) if config.get("use_streaming", True) else None
 
     # Dedicated per-call connection — see _ollama_stream_chat for why the
     # shared keep-alive pool isn't used here.
@@ -371,24 +374,32 @@ def _openai_stream_chat(
                     except queue.Empty:
                         continue
                     if raw is None:
+                        # Only now: closing the stream ourselves can raise in the reader too.
+                        dropped = err_box.get("value")
                         break
                     line = raw.strip()
                     if not line:
                         continue
-                    # SSE lines start with "data: "
+                    # The space after "data:" is optional: npurun sends it, GenieX does not.
                     text = line.decode("utf-8", errors="replace")
-                    if text == "data: [DONE]":
-                        break
-                    if not text.startswith("data: "):
+                    if not text.startswith("data:"):
                         continue
+                    text = text[5:].strip()
+                    if text == "[DONE]":
+                        break
                     try:
-                        data = json.loads(text[6:])
+                        data = json.loads(text)
                     except json.JSONDecodeError:
                         continue
                     choices = data.get("choices") or []
                     if not choices:
                         continue
-                    thinking.append((choices[0].get("delta") or {}).get("reasoning_content") or "")
+                    LAST_FINISH_REASON = str(choices[0].get("finish_reason") or LAST_FINISH_REASON)
+                    if thought := (choices[0].get("delta") or {}).get("reasoning_content"):
+                        thinking.append(thought)
+                        if config.get("geniex") and not parts and len(thinking) > geniex.THINK_ROOM:
+                            endless = True
+                            break
                     delta = (choices[0].get("delta") or {}).get("content", "")
                     if delta:
                         parts.append(delta)
@@ -401,14 +412,16 @@ def _openai_stream_chat(
                             )
                             sys.stderr.flush()
 
-        if "value" in err_box:
-            exc = err_box["value"]
-            if isinstance(exc, (ConnectionResetError, ConnectionAbortedError)):
+        if dropped is not None:
+            if isinstance(dropped, (ConnectionResetError, ConnectionAbortedError)):
                 sys.stderr.write(f"\r{C.YELLOW}  Stream dropped; retrying.{C.RESET}          \n")
                 sys.stderr.flush()
                 return openai_chat(config, messages, token_key, json_format=json_format), 0
-            raise exc
+            raise dropped
 
+        if endless:     # it would go on until the window is full, minutes later
+            config = {**config, "geniex": {**config["geniex"], "think": False}}
+            return _openai_stream_chat(config, messages, token_key, label=label, json_format=json_format)
         if renderer is not None:
             renderer.finish()
         if config.get("geniex"):
@@ -582,7 +595,8 @@ def call_llm(
             _TOKEN_ESTIMATOR.observe(len(text), count)
             return text, count
 
-        if config["backend"] == "openai" and config.get("use_streaming", True):
+        # GenieX is always read as a stream, so that endless thinking can be stopped.
+        if config["backend"] == "openai" and (config.get("use_streaming", True) or config.get("geniex")):
             with _status_activity(label):
                 text, count = _openai_stream_chat(
                     config, messages, token_key, label=label, json_format=json_format)
