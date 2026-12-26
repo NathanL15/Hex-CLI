@@ -6,12 +6,15 @@ the Hexagon NPU, not single-run anecdotes.
 
 ## Unreleased
 
-- Qwen3.5-4B can run on the NPU through GenieX 0.14 (`HEX_RUNTIME=geniex`).
-  Off by default, and the installer does not fetch it yet. Hex runs its own
-  copy on port 11436 and does itself what npurun does to a request: the JSON
-  reminder, dropping the oldest messages past the budget, the reply cap.
-  `geniex.think` lets the model think before it answers; Hex turns it off for
-  a request that leaves too little of the window for the answer.
+- The model is Qwen3.5-4B, fine-tuned on Hex's own agent runs, on the NPU
+  through Qualcomm's GenieX 0.14. The QAIRT SDK is no longer needed. The
+  installer, `hexcli --update` and the first `hex` run fetch GenieX and the
+  model, check them against a SHA-256 and resume a stopped download.
+- An install with the older model keeps using it until `hexcli --update`
+  fetches the new one; `HEX_RUNTIME=npurun` goes back to it.
+- The model thinks briefly before each step. Hex turns that off for a request
+  that leaves too little of the window for the answer; `geniex.think` is the
+  setting.
   Within a turn the thinking goes back with the reply it led to, as the
   model's template expects, so each step reads only what is new.
 - `/handoff` leaves the session for Claude Code in

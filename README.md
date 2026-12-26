@@ -6,8 +6,8 @@
 Hex CLI is a coding agent for the Windows terminal, similar to aider or
 Claude Code, that runs a local model on the Snapdragon Hexagon NPU. It reads
 and edits files, runs commands, and checks its own work. The model is
-Qwen3-4B, served by [npurun](https://github.com/bpbonker/npurun). After
-setup it works offline.
+Qwen3.5-4B, fine-tuned for this agent and served by Qualcomm's
+[GenieX](https://github.com/qualcomm/GenieX). After setup it works offline.
 
 <table>
 <tr>
@@ -36,7 +36,7 @@ setup it works offline.
 
 - Windows 11 on ARM with a Snapdragon X series chip
 - Python 3.11 or newer
-- The Qualcomm QAIRT SDK, 2.50 or newer (free developer account needed)
+- About 4 GB of free disk space and 16 GB of memory
 
 Tested on a Snapdragon X Elite. It will not run on x86 machines or on Macs.
 
@@ -50,23 +50,17 @@ cd Hex-CLI
 .\install.ps1
 ```
 
-It checks the machine, installs the package, downloads npurun, the model
-and the small embedding model that memory uses, and runs `--doctor` when it
-finishes. It skips steps that are already done, so run it again after
-fixing anything it reports. Everything it writes for you lives in
-`~\.shellai`.
+It checks the machine, installs the package, downloads GenieX (75 MB), the
+model (2.6 GB) and the small embedding model that memory uses, and runs
+`--doctor` when it finishes. It skips steps that are already done, so run
+it again after fixing anything it reports. A stopped download resumes.
+Everything it writes for you lives in `~\.shellai`.
 
-The one thing it cannot download is the QAIRT SDK, because Qualcomm does
-not allow redistribution. It prints the instructions for that step and
-picks the SDK up on the next run.
-
-Or install from PyPI. The package is the same one the installer uses; you
-install the SDK yourself and the rest downloads itself:
+Or install from PyPI. The package is the same one the installer uses:
 
 ```powershell
 pip install hexcli       # the hex and hexcli commands
-hexcli --update          # downloads npurun
-hex                      # the first run downloads the model, about 2.5 GB
+hex                      # the first run offers GenieX and the model
 ```
 
 `hexcli --doctor` lists what is still missing and the command that fixes
@@ -88,7 +82,7 @@ hexcli "what changed in this repo today?"
 git diff | hexcli "review this diff"
 echo "summarize README.md" | hexcli
 hexcli --doctor                      # check the install
-hexcli --update                      # refresh npurun (and pull the source in a checkout)
+hexcli --update                      # install or refresh GenieX and the model
 ```
 
 Piped input is added to the request as context, or used as the request if
@@ -114,6 +108,7 @@ checkout without the package installed, `python launcher.py` and
 | `/context` | how full the context is and when it will compact |
 | `/compact` | compress the history now |
 | `/memory` | inspect the memory store |
+| `/library [add <path>]` | list the saved documents, or add a file or folder to answer from offline |
 | `/config [key [value]]` | view or set a config value for this session |
 | `/setup` | config wizard, writes the config file |
 | `/tools` | list the agent's tools |
@@ -236,47 +231,27 @@ pip install hexcli   # or, from the checkout: pip install .
 
 `ruff` is optional and enables the `lint_code` tool.
 
-**2. QAIRT SDK**
-
-Install version 2.50 or newer to `C:\Qualcomm\AIStack\QAIRT_<version>`.
-2.47 also works, but 2.50 lets the server keep the prompt cache between
-calls, which makes turns about 40% faster.
-
-The launcher uses the newest install it finds in that folder. To pin one,
-set both variables:
+**2. GenieX and the model**
 
 ```powershell
-setx QNN_SDK_ROOT "C:\Qualcomm\AIStack\QAIRT_2.50.0"
-setx ADSP_LIBRARY_PATH "C:\Qualcomm\AIStack\QAIRT_2.50.0\lib\hexagon-v73\unsigned"
+hexcli --update
 ```
 
-If `ADSP_LIBRARY_PATH` is missing, npurun crashes with
-`STATUS_STACK_BUFFER_OVERRUN`.
-
-**3. npurun and the model**
-
-The NPU server is a fork of npurun at
-[NathanL15/npurun](https://github.com/NathanL15/npurun), branch
-`hexcli-fork`, with a prebuilt `npurun-arm64.exe` on each release. Hex CLI
-expects one specific build, set by `REQUIRED_NPURUN` in
-`hexcli/launcher.py`; `hexcli --update` downloads it to `~\.shellai\bin`
-and `--doctor` fails on an older one. The fork adds the prompt cache
-rewind, usage reporting, exact `max_tokens` and the request watchdog that
-Hex CLI relies on, so upstream npurun will not do. To build it yourself:
+This downloads GenieX 0.14.0 from Qualcomm's release and the model from
+Hex's, checks both against a SHA-256, and runs Qualcomm's installer. A
+newer GenieX that is already there is used as it is; an older one is
+replaced only if you agree. To add a model file you downloaded yourself:
 
 ```powershell
-git clone -b hexcli-fork https://github.com/NathanL15/npurun
-cd npurun
-cmd /c "scripts\dev-shell-local.bat cargo install --path crates\npurun-cli"
+python -m hexcli.geniex add <model.gguf>
 ```
 
-The model downloads on the first `hex` run, or by hand:
+Versions before 3.0 ran Qwen3-4B on
+[npurun](https://github.com/NathanL15/npurun), which needs the QAIRT SDK. An
+install that has only that model keeps using it until `hexcli --update`
+fetches the new one. `HEX_RUNTIME=npurun` goes back to it afterwards.
 
-```powershell
-npurun pull qwen3-4b-instruct-2507      # about 2.5 GB
-```
-
-**4. Embedding model**
+**3. Embedding model**
 
 About 23 MB, into `~\.shellai\onnx`. Memory is disabled without it.
 
@@ -293,9 +268,9 @@ curl -L -o ~\.shellai\onnx\tokenizer.json https://huggingface.co/sentence-transf
   tasks.
 - 4,096 tokens of context. History is compacted often, and long files are
   read in pages.
-- About 15 tokens per second on a Snapdragon X Elite. A follow-up turn takes
-  a second or two. The first turn of a new conversation takes longer while
-  the server rebuilds the prompt cache.
+- About 17 tokens per second on a Snapdragon X Elite. The model thinks
+  briefly before each step, so a step takes several seconds. Set `think` to
+  `false` under `geniex` in the config for faster, less careful answers.
 - Windows on ARM only. Nothing here is portable to other platforms without
   a different backend.
 
@@ -322,9 +297,8 @@ python evals/gate.py --baseline <base.json> <candidate.json>
 python tools/chatlog_report.py --last             # replay the most recent session
 ```
 
-Restart the NPU server before each suite. After an hour or two of steady
-use it starts returning errors for everything, which looks like a model
-regression. The runner detects this and marks those runs invalid.
+They follow `HEX_RUNTIME`. Restart the NPU server before each suite; the
+runner marks a run invalid when the server failed instead of the model.
 
 `CLAUDE.md` describes the module layout. The paper in `docs/paper/` has the
 hardware measurements, the eval method, and the reasoning behind each
@@ -334,4 +308,5 @@ safety layer. `RELEASING.md` covers how a release is cut.
 
 MIT. See [LICENSE](LICENSE).
 
-npurun is Apache 2.0. The QAIRT SDK is Qualcomm's and has its own terms.
+The model is a fine-tune of Qwen3.5-4B, both Apache 2.0. GenieX is
+BSD-3-Clause. Qualcomm's NPU libraries inside it have their own terms.
