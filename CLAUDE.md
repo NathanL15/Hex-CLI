@@ -94,6 +94,24 @@ answer starts. The config it writes selects the lean prompt and
 `auto_verify`, `tool_result_tag`, `prefetch_named`, `workspace_files`; the
 defaults in `config.py` stay as npurun's model needs them.
 
+Token counts on this path come from `geniex.count()`, not from four
+characters a token: rows of numbers are about a token a character, and
+counting them at a quarter of that got 12 of 20 requests refused (HTTP 400)
+in the stall probe. Two places use it and must agree:
+`agent._dense_output_limit` sizes a tool result before it enters the
+conversation, and `geniex._fit` keeps the system prompt, the turn's request
+(the user message with `Request: `) and the last message whatever happens.
+With only the second one changed, a long read pushed the question out of the
+request. A 400 is sent once more in half the window (`geniex.smaller`).
+
+Replies are always streamed. GenieX writes `data:{...}` with no space after
+the colon; reading only `data: ` made every streamed answer empty while the
+evals, which took whole replies, stayed green. Thinking longer than
+`THINK_ROOM` with no answer is cut and asked again without thinking.
+
+`HEXCLI_HOME` moves everything Hex stores, chat logs and memory included; a
+new file location goes through `paths.data_dir()`.
+
 Qualcomm's installer has one AppId: running it replaces the GenieX that is
 there. Never run it on the owner's laptop, which has its own 0.3.18; use
 `HEX_GENIEX_EXE` or a copy at `~/.shellai/geniex/app`.
@@ -335,6 +353,7 @@ python evals/gate.py --propose-set <arm1.json> --propose-set <arm2.json> --min-r
 ```
 
 **Measurement traps (each corrupted real runs)**:
+- **An eval that takes another route than the product proves nothing about that route** (2026-12-26). Whole replies hid the empty streams, and a cloud copy with its own request shaping hid the dropped question. Every arm goes through `call_llm` with a `geniex` config, streamed.
 - **Do not run anything CPU-heavy while a live arm is running — not the offline suites, not in another worktree.** Measured 2026-09-15 from the server log: the arm sustained 17–24 model requests a minute while only text was being edited, **1 a minute** while a 27-suite offline loop ran beside it, and recovered to 12 within minutes of stopping. The arm does not fail, it crawls, and long turns then hit the 300 s client timeout and are recorded as INVALID. The contended arm had 32 invalid runs.
 - **Most "timed out" invalid runs before 2.22.3 were a client bug, not the platform** (found 2026-10-11). The cached keep-alive connection kept the socket timeout of the request that opened it, so a model call after the 5 s prewarm or the 3 s ping was cut off at 5 or 3 s: 206 of the 237 recorded "timed out" invalid runs ended at 3 or 5 s wall, 2 at the real 300 s. The explanations below (contention, Rewind rebuilds, server growth) were written before this was known; re-read any invalid count from before 2.22.3 with that in mind.
 - Contention is not the whole story, and the same night proved it: the **undisturbed** re-run still had 23 invalid runs in 205, and the server log names the mechanism — 67 `Rewind query failed; recreating dialog` in 509 requests (13 %). A failed Rewind costs a full 5–8 s dialog rebuild, the client then retries into a busy slot (225 `inference slot busy`), and a long turn runs out its timeout. This is the divergence ceiling (~3,200 cached tokens) showing up as measurement noise, and it is the concrete motivation for testing a lower input budget as a STALL lever (closed only as a quality lever). Arms before 2026-09-15 reported 0 invalid runs; treat a double-digit invalid count as a platform reading, not a code regression, and report it with the verdict.
