@@ -43,7 +43,6 @@ from . import paths
 # nothing used to say so. Now --doctor fails on it, the launcher warns, and
 # hexcli --update replaces it.
 REQUIRED_NPURUN = (0, 2, 3)
-NPURUN_RELEASES = "https://github.com/NathanL15/npurun/releases"
 
 
 def version_str(version: tuple[int, ...]) -> str:

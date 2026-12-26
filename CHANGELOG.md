@@ -14,8 +14,7 @@ the Hexagon NPU, not single-run anecdotes.
   fetches the new one; `HEX_RUNTIME=npurun` goes back to it.
 - The model thinks briefly before each step. Hex turns that off for a request
   that leaves too little of the window for the answer; `geniex.think` is the
-  setting.
-  Within a turn the thinking goes back with the reply it led to, as the
+  setting. Within a turn the thinking goes back with the reply it led to, as the
   model's template expects, so each step reads only what is new.
 - `~/.shellai/shellai.json` with only the keys you changed applies to the
   launcher's server too; it was read only when it named a backend.

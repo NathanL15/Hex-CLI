@@ -225,7 +225,6 @@ def test_the_older_binary_comes_from_the_fork() -> None:
     from hexcli import distribution, paths
     assert paths.NPURUN_ASSET == distribution._NPURUN_ASSET == "npurun-arm64.exe"
     assert "repos/NathanL15/npurun/releases" in distribution._GITHUB_API
-    assert launcher.NPURUN_RELEASES.startswith("https://github.com/NathanL15/npurun")
 
 
 def test_find_npurun_skips_a_build_older_than_required() -> None:
