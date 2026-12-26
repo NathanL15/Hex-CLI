@@ -27,7 +27,7 @@ if sys.platform == "win32":
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import hexcli.agent as sa
-from hexcli import network, safety
+from hexcli import netuse, network
 
 sa.ui.CONFIRM_TIMEOUT_S = 0.05
 _SHELL = "powershell.exe"
@@ -55,6 +55,20 @@ GOES_OUT = [
     "$r = Invoke-WebRequest http://localhost:8000; iwr https://example.com",
     "iwr http://localhost.example.com",
     "iwr http://127.0.0.1@example.com/",
+    "curl http://localhost:3000 | ssh host cat",
+    "curl http://127.0.0.1:1; ping example.com",
+    "cmd /c ping example.com",
+    'cmd /c "ssh host ls"',
+    "cmd /c start https://example.com",
+    "Start-Process ssh host",
+    "Start-Process ssh -ArgumentList host",
+    "tnc example.com -Port 80",
+    r"Copy-Item notes.txt \\server\share\notes.txt",
+    r'Copy-Item notes.txt "\\server\share\notes.txt"',
+    "powershell -NoProfile -ExecutionPolicy Bypass -Command iwr https://example.com",
+    "(iwr https://example.com).Content",
+    "$page = iwr https://example.com",
+    "if ($true) { curl https://example.com }",
 ]
 STAYS_HERE = [
     "Get-ChildItem",
@@ -70,16 +84,35 @@ STAYS_HERE = [
     'git commit -m "Retry curl on a timeout"',
     "Write-Output 'see https://example.com'",
     "Get-NetIPAddress",
+    'Get-ChildItem requests | Where-Object { $_.Name.EndsWith(".py") }',
+    'pip show requests; python -c "print(1)"',
+    "Remove-Item requests.txt; (Get-Date)",
+    "Set-Content fetch.py 'import requests; print(requests.get(url))'",
+    "Set-Content get.ps1 '(New-Object System.Net.WebClient).DownloadString($u)'",
+    "curl localhost:3000/health",
+    "ping localhost",
+    "Test-NetConnection localhost -Port 3000",
+    'iwr "http://localhost:$port/"',
+    "curl --version",
+    "winget list",
+    "Get-Help Invoke-WebRequest",
+    "cmd /c dir",
+    'cmd /c "echo ping"',
+    "Start-Process notepad notes.txt",
+    "python -c \"import urllib.request as u; print(u.urlopen('http://localhost:8000').read())\"",
+    r"Get-ChildItem C:\Users\me\Documents",
+    r"'a1' -match '\\d'",
+    "Get-Process | Where-Object { $_.Name -like '*ssh*' }",
 ]
 
 
 def test_commands_that_use_the_network_are_recognised() -> None:
-    missed = [c for c in GOES_OUT if not safety.uses_network(c)]
+    missed = [c for c in GOES_OUT if not netuse.uses_network(c)]
     assert not missed, missed
 
 
 def test_local_commands_are_not_taken_for_network_use() -> None:
-    wrong = [c for c in STAYS_HERE if safety.uses_network(c)]
+    wrong = [c for c in STAYS_HERE if netuse.uses_network(c)]
     assert not wrong, wrong
 
 
@@ -146,6 +179,16 @@ def test_deny_reaches_a_program_opened_in_a_window() -> None:
                 sa.execute_tool_call(_DENY, {"tool": tool, "args": args}, _SHELL, launch_requested=True)
             env = start.call_args.args[2]
             assert env and env["HTTPS_PROXY"].startswith("http://127.0.0.1:"), (tool, start.call_args)
+
+
+def test_a_no_proxy_setting_alone_keeps_the_address_check() -> None:
+    """getproxies() answers {'no': ...} then, which is not a proxy."""
+    with _server(_Hello) as port, \
+         unittest.mock.patch.object(network, "_is_blocked_url", return_value=None), \
+         unittest.mock.patch.object(network, "is_online", return_value=True), \
+         unittest.mock.patch("urllib.request.getproxies", return_value={"no": "localhost"}):
+        out = network.fetch_url(f"http://127.0.0.1:{port}/")
+    assert "hello" not in out and "blocked" in out, out
 
 
 def test_deny_leaves_the_users_own_server_reachable() -> None:
@@ -221,6 +264,7 @@ TESTS = [
     test_ask_and_allow_run_commands_as_before,
     test_deny_reaches_a_script_the_agent_runs,
     test_deny_reaches_a_program_opened_in_a_window,
+    test_a_no_proxy_setting_alone_keeps_the_address_check,
     test_deny_leaves_the_users_own_server_reachable,
     test_deny_never_probes_for_a_connection,
     test_other_spellings_of_a_local_address_are_blocked,

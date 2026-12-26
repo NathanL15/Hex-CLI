@@ -66,6 +66,13 @@ def test_a_stray_quote_inside_a_command_is_not_closed_at_the_end() -> None:
     assert not _command(_reply(cmd)).endswith('AutoSize"')
 
 
+def test_a_quote_lost_before_an_option_or_a_command_is_left_alone() -> None:
+    """A quote at the end would commit without the push, or make a folder
+    named `out -Force`."""
+    for cmd in ('git add . && git commit -m "fix && git push', 'New-Item -ItemType Directory -Path "out -Force'):
+        assert not _command(_reply(cmd)).endswith('"'), cmd
+
+
 def test_a_repaired_command_works_in_a_turn() -> None:
     with tempfile.TemporaryDirectory() as tmp, contextlib.chdir(tmp):
         Path("a.csv").write_text("x", encoding="utf-8")
@@ -160,6 +167,44 @@ def test_a_failed_last_request_does_not_lose_the_turn() -> None:
     assert calls[0] == 4 and "f2.txt" in got and sa.last_turn_stopped() == "step_limit"
 
 
+def _after_three_failed_runs(last: str) -> str:
+    run = '{"action":"run_command","args":{"command":"pytest"}}'
+    sa.clear_turn_stop()
+    sa.set_mock_responses([run, run, run, last])
+    with unittest.mock.patch("hexcli.agent.run_command_tool", return_value="Exit code: 1\n1 failed, 2 passed"):
+        return sa.run_autopilot({**_CFG, "max_agent_steps": 8}, [], "fix the bug and run the tests", _SHELL)
+
+
+def test_a_success_the_last_run_disproves_is_not_the_answer() -> None:
+    got = _after_three_failed_runs('{"action":"finish","message":"All tests pass and the bug is fixed."}')
+    assert "1 failed" in got and "All tests pass" not in got and not sa.last_turn_answered(), got
+    got = _after_three_failed_runs('{"action":"finish","message":"One test still fails, so the bug is not fixed."}')
+    assert got.startswith("One test still fails") and sa.last_turn_answered(), got
+
+
+def test_plain_words_that_name_a_tool_are_an_answer() -> None:
+    got = _after_three_failed_runs("The run_command output shows 1 test failed.")
+    assert got == "The run_command output shows 1 test failed." and sa.last_turn_answered(), got
+
+
+def test_esc_during_the_last_answer_keeps_the_turn() -> None:
+    real = sa.call_llm
+    calls = [0]
+
+    def cancelled(config: Any, *a: Any, **k: Any) -> Any:
+        calls[0] += 1
+        if calls[0] > 3:
+            assert config["live_streaming"] is False, "a dropped answer must not be on screen already"
+            raise sa.UserCancelled()
+        return real(config, *a, **k)
+
+    with tempfile.TemporaryDirectory() as tmp, unittest.mock.patch.object(sa, "call_llm", side_effect=cancelled):
+        sa.clear_turn_stop()
+        sa.set_mock_responses(_reads(tmp))
+        got = sa.run_autopilot(_CFG, [], "read everything", _SHELL)
+    assert calls[0] == 4 and "f2.txt" in got and sa.last_turn_stopped() == "step_limit"
+
+
 def test_an_answer_that_claims_a_run_without_one_is_marked() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         sa.clear_turn_stop()
@@ -191,6 +236,7 @@ TESTS = [
     test_the_last_quote_comes_back,
     test_a_command_that_reads_as_it_is_stays_as_it_is,
     test_a_stray_quote_inside_a_command_is_not_closed_at_the_end,
+    test_a_quote_lost_before_an_option_or_a_command_is_left_alone,
     test_a_repaired_command_works_in_a_turn,
     test_the_repaired_command_is_the_one_that_is_classified,
     test_a_command_powershell_cannot_read_says_why,
@@ -200,6 +246,9 @@ TESTS = [
     test_without_an_answer_the_turn_ends_as_before,
     test_a_failed_last_request_does_not_lose_the_turn,
     test_an_answer_that_claims_a_run_without_one_is_marked,
+    test_a_success_the_last_run_disproves_is_not_the_answer,
+    test_plain_words_that_name_a_tool_are_an_answer,
+    test_esc_during_the_last_answer_keeps_the_turn,
 ]
 
 

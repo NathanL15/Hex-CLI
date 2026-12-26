@@ -80,11 +80,15 @@ def _is_blocked_url(url: str) -> str | None:
     return None
 
 
+# Where some VPN clients put every public name.
+_VPN_NAMES = ipaddress.ip_network("198.18.0.0/15")
+
+
 def _is_public(address: str) -> bool:
     addr = ipaddress.ip_address(address.split("%")[0])
     mapped = getattr(addr, "ipv4_mapped", None)
     addr = mapped or addr
-    return addr.is_global and not addr.is_multicast
+    return (addr.is_global or addr in _VPN_NAMES) and not addr.is_multicast
 
 
 class _Blocked(OSError):
@@ -134,9 +138,9 @@ class _Redirects(urllib.request.HTTPRedirectHandler):
 def _opener() -> urllib.request.OpenerDirector:
     """Behind a proxy the connection goes to the proxy, which is often on a
     private address, so there only the names are checked."""
-    if urllib.request.getproxies():
-        return urllib.request.build_opener(_Redirects)
-    return urllib.request.build_opener(_Redirects, _HTTPHandler, _HTTPSHandler)
+    proxies = urllib.request.getproxies()      # {'no': ...} alone is not a proxy
+    checked = [h for scheme, h in (("http", _HTTPHandler), ("https", _HTTPSHandler)) if scheme not in proxies]
+    return urllib.request.build_opener(_Redirects, *checked)
 
 
 _NOWHERE = "http://127.0.0.1:9"      # the discard port: nothing listens, a connection is refused at once
@@ -149,7 +153,7 @@ def offline_env() -> dict[str, str]:
     env = {k: v for k, v in os.environ.items() if k.lower() not in (
         "http_proxy", "https_proxy", "all_proxy", "ftp_proxy", "no_proxy")}
     env.update(HTTP_PROXY=_NOWHERE, HTTPS_PROXY=_NOWHERE, ALL_PROXY=_NOWHERE, FTP_PROXY=_NOWHERE,
-               NO_PROXY="localhost,127.0.0.1,::1", GIT_ALLOW_PROTOCOL="file")
+               NO_PROXY="localhost,.localhost,127.0.0.1,::1,[::1]", GIT_ALLOW_PROTOCOL="file")
     return env
 
 
