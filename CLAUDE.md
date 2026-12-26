@@ -30,7 +30,7 @@ instrument, not judged by reading transcripts. The model is treated as
 always injectable; every safety property lives in the harness.
 
 Hard numbers on GenieX (2026-12-26): 4,096 context, 3,696 input budget;
-system prompt (lean) about 1,300 tokens; 16-18 tok/s; server start and load
+system prompt (lean) about 350 tokens, against 2,365 for the long one; 16-18 tok/s; server start and load
 5-8 s, about 3.5 GB of memory; a request that extends the last one reads only
 what is new (first word 0.15-0.8 s), any other is read whole (1.9-2.7 s).
 The model thinks before each step; its thinking goes back with the reply
