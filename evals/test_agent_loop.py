@@ -1618,7 +1618,7 @@ def test_run_code_offers_a_keyboard_program_its_own_window() -> None:
         before = sa.run_code_tool("hilo.py", [], 10, _SHELL, 4000)
         started: list[list[str]] = []
         with unittest.mock.patch.object(tools, "start_in_window",
-                                        side_effect=lambda cmd, where: started.append(cmd) or True), \
+                                        side_effect=lambda cmd, where, env=None: started.append(cmd) or True), \
              unittest.mock.patch.object(ui, "confirm_new_window", return_value=True) as ask:
             out = sa.run_code_tool("hilo.py", [], 10, _SHELL, 4000, offer_window=True)
             assert ask.call_args.args[0] == "python hilo.py", ask.call_args
@@ -1629,7 +1629,7 @@ def test_run_code_offers_a_keyboard_program_its_own_window() -> None:
             assert ask.call_count == 1 and len(started) == 1   # not asked: no window
             assert plain == before
         with unittest.mock.patch.object(tools, "start_in_window",
-                                        side_effect=lambda cmd, where: started.append(cmd) or True), \
+                                        side_effect=lambda cmd, where, env=None: started.append(cmd) or True), \
              unittest.mock.patch.object(ui, "confirm_new_window", return_value=False):
             denied = sa.run_code_tool("hilo.py", [], 10, _SHELL, 4000, offer_window=True)
             assert denied == before and len(started) == 1, denied
@@ -1647,7 +1647,7 @@ def test_run_code_offers_a_window_to_a_program_that_outlives_the_timeout() -> No
         (cwd / "slow.py").write_text("import time\ntime.sleep(30)\n", encoding="utf-8")
         started: list[list[str]] = []
         with unittest.mock.patch.object(tools, "start_in_window",
-                                        side_effect=lambda cmd, where: started.append(cmd) or True), \
+                                        side_effect=lambda cmd, where, env=None: started.append(cmd) or True), \
              unittest.mock.patch.object(ui, "confirm_new_window", return_value=True):
             out = sa.run_code_tool("slow.py", [], 1, _SHELL, 4000, offer_window=True)
         assert out.startswith("Started python slow.py in a new window, where the user can use it. "
@@ -1655,7 +1655,7 @@ def test_run_code_offers_a_window_to_a_program_that_outlives_the_timeout() -> No
         assert len(started) == 1
         before = "Exit code: TIMEOUT (1s exceeded)\n\n[stdout]\n(empty)\n\n[stderr]\n(empty)"
         with unittest.mock.patch.object(tools, "start_in_window",
-                                        side_effect=lambda cmd, where: started.append(cmd) or True), \
+                                        side_effect=lambda cmd, where, env=None: started.append(cmd) or True), \
              unittest.mock.patch.object(ui, "confirm_new_window", return_value=False):
             assert sa.run_code_tool("slow.py", [], 1, _SHELL, 4000, offer_window=True) == before
             assert sa.run_code_tool("slow.py", [], 1, _SHELL, 4000) == before
@@ -1791,7 +1791,7 @@ def test_run_command_offers_a_keyboard_script_its_own_window() -> None:
                                         launch_requested=asked)
         started: list[list[str]] = []
         with unittest.mock.patch.object(tools, "start_in_window",
-                                        side_effect=lambda cmd, where: started.append(cmd) or True), \
+                                        side_effect=lambda cmd, where, env=None: started.append(cmd) or True), \
              unittest.mock.patch.object(ui, "confirm_new_window", return_value=False) as ask:
             plain = run("python hilo.py", False)
             assert ask.call_count == 0 and plain.rstrip().endswith("EOFError: EOF when reading a line")
@@ -1801,7 +1801,7 @@ def test_run_command_offers_a_keyboard_script_its_own_window() -> None:
                 run(cmd, True)
             assert ask.call_count == 1 and not started, ask.call_args_list   # none of those asked
         with unittest.mock.patch.object(tools, "start_in_window",
-                                        side_effect=lambda cmd, where: started.append(cmd) or True), \
+                                        side_effect=lambda cmd, where, env=None: started.append(cmd) or True), \
              unittest.mock.patch.object(ui, "confirm_new_window", return_value=True) as ask:
             out = run('python "hilo.py" --easy', True)
         assert ask.call_args.args[0] == "python hilo.py --easy", ask.call_args

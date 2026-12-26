@@ -5,6 +5,27 @@ otherwise.
 
 ## Unreleased
 
+- A command keeps its last quote. When a command ends in a quoted name, the
+  model's reply often has one quote where the command and the reply both need
+  one, and the command reached the shell without it:
+  `Rename-Item "a.csv" -NewName "b.csv`. The quote is put back when that is what
+  makes the command readable, before the command is classified or run. Of the 49
+  recorded commands with an odd quote after a repaired reply, 28 now run as
+  meant. The other 21 have the stray quote further in and stay as they were.
+- PowerShell 7 exits with code 1 and prints nothing when a command is
+  unfinished. The result now says what PowerShell could not read.
+- A turn that runs out of steps, or repeats itself three times, ends with an
+  answer. It used to end on a notice with the last tool output kept as its
+  result, in 65 of 2,333 recorded runs. The model now gets one more request in
+  which it can only answer. The notice stays, and a pipe gets both.
+- `network_access: "deny"` covers commands and scripts, not only `fetch_url`.
+  Commands that use the network are refused, and other programs start with a
+  proxy that goes nowhere. Your own server on localhost still works. A program
+  that ignores proxy settings can still connect.
+- `fetch_url` checks where a name points before it connects, checks every
+  redirect, and checks the address it reached. A public name or a redirect that
+  led to a local address got through before.
+
 ## 3.0.0 — 2026-12-26
 
 ### Model

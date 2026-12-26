@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import html.parser
+import http.client
 import ipaddress
+import os
 import re
 import socket
 import time
@@ -58,17 +60,97 @@ def _is_blocked_url(url: str) -> str | None:
     host = (parsed.hostname or "").lower()
     if not host:
         return "fetch_url: URL has no host."
-    if host == "localhost":
+    name = host.rstrip(".")
+    if name == "localhost" or name.endswith(".localhost"):
         return "fetch_url: private/local addresses are blocked."
 
+    # 2130706433 and 0x7f.1 are 127.0.0.1 to some clients and proxies.
     try:
-        addr = ipaddress.ip_address(host)
-        if addr.is_private or addr.is_loopback or addr.is_link_local:
+        if not _is_public(socket.inet_ntoa(socket.inet_aton(name))):
             return f"fetch_url: private address {host!r} is blocked."
-    except ValueError:
-        pass  # hostname — let DNS resolve it; private hostnames can't be easily checked here
-
+    except (OSError, UnicodeError):
+        pass    # a name, or IPv6
+    # Where a public-looking name points is only known by asking.
+    try:
+        found = {str(info[4][0]) for info in socket.getaddrinfo(host, None, type=socket.SOCK_STREAM)}
+    except (OSError, UnicodeError):
+        return None     # no such name here: the request reports that itself
+    if not all(_is_public(a) for a in found):
+        return f"fetch_url: private address {host!r} is blocked."
     return None
+
+
+def _is_public(address: str) -> bool:
+    addr = ipaddress.ip_address(address.split("%")[0])
+    mapped = getattr(addr, "ipv4_mapped", None)
+    addr = mapped or addr
+    return addr.is_global and not addr.is_multicast
+
+
+class _Blocked(OSError):
+    pass
+
+
+def _public_connection(address: tuple[str, int], *args: object, **kwargs: object) -> socket.socket:
+    """A name may answer the check above with one address and the connection
+    with another, so the address reached is checked before anything is sent."""
+    sock = socket.create_connection(address, *args, **kwargs)  # type: ignore[arg-type]
+    if not _is_public(str(sock.getpeername()[0])):
+        sock.close()
+        raise _Blocked(f"private address {address[0]!r} is blocked.")
+    return sock
+
+
+class _HTTP(http.client.HTTPConnection):
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+        self._create_connection = _public_connection
+
+
+class _HTTPS(http.client.HTTPSConnection):
+    def __init__(self, *args: object, **kwargs: object) -> None:
+        super().__init__(*args, **kwargs)  # type: ignore[arg-type]
+        self._create_connection = _public_connection
+
+
+class _HTTPHandler(urllib.request.HTTPHandler):
+    def http_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+        return self.do_open(_HTTP, req)
+
+
+class _HTTPSHandler(urllib.request.HTTPSHandler):
+    def https_open(self, req: urllib.request.Request) -> http.client.HTTPResponse:
+        return self.do_open(_HTTPS, req)
+
+
+class _Redirects(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[no-untyped-def]
+        block = _is_blocked_url(newurl)
+        if block:
+            raise _Blocked(block.removeprefix("fetch_url: "))
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
+def _opener() -> urllib.request.OpenerDirector:
+    """Behind a proxy the connection goes to the proxy, which is often on a
+    private address, so there only the names are checked."""
+    if urllib.request.getproxies():
+        return urllib.request.build_opener(_Redirects)
+    return urllib.request.build_opener(_Redirects, _HTTPHandler, _HTTPSHandler)
+
+
+_NOWHERE = "http://127.0.0.1:9"      # the discard port: nothing listens, a connection is refused at once
+
+
+def offline_env() -> dict[str, str]:
+    """The environment of a program started under network_access "deny". Most
+    programs take their proxy from it, and git its allowed protocols. This
+    machine stays reachable. A program that ignores both can still connect."""
+    env = {k: v for k, v in os.environ.items() if k.lower() not in (
+        "http_proxy", "https_proxy", "all_proxy", "ftp_proxy", "no_proxy")}
+    env.update(HTTP_PROXY=_NOWHERE, HTTPS_PROXY=_NOWHERE, ALL_PROXY=_NOWHERE, FTP_PROXY=_NOWHERE,
+               NO_PROXY="localhost,127.0.0.1,::1", GIT_ALLOW_PROTOCOL="file")
+    return env
 
 
 # ---------------------------------------------------------------------------
@@ -123,12 +205,16 @@ def fetch_url(url: str, max_chars: int = 2500) -> str:
             url,
             headers={"User-Agent": "hexcli/1.7 (local agent; +https://github.com/NathanL15/Hex-CLI)"},
         )
-        with urllib.request.urlopen(req, timeout=10) as resp:
+        with _opener().open(req, timeout=10) as resp:
             content_type = resp.headers.get("Content-Type", "")
             raw = resp.read(max_chars * 8)
     except urllib.error.HTTPError as exc:
         return f"fetch_url: HTTP {exc.code} {exc.reason} — {url}"
+    except _Blocked as exc:
+        return f"fetch_url: {exc}"
     except urllib.error.URLError as exc:
+        if isinstance(exc.reason, _Blocked):
+            return f"fetch_url: {exc.reason}"
         return f"fetch_url: could not reach {url!r}: {exc.reason}"
     except Exception as exc:
         return f"fetch_url: error — {exc}"

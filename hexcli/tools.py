@@ -204,6 +204,7 @@ def run_command_tool(
     command: str, shell_exe: str, output_limit: int, *,
     show_command: bool = True,
     timeout: int = DEFAULT_TIMEOUT_SECONDS,
+    env: dict[str, str] | None = None,
 ) -> str:
     if show_command:
         ui.command_echo(command)
@@ -217,7 +218,7 @@ def run_command_tool(
         stdin=subprocess.DEVNULL,
         stdout=subprocess.PIPE,
         stderr=subprocess.STDOUT,
-        text=True, encoding="utf-8", errors="replace",
+        text=True, encoding="utf-8", errors="replace", env=env,
     )
     out_q: queue.Queue[str] = queue.Queue()
 
@@ -1092,9 +1093,9 @@ _HOLD_WINDOW = ("import subprocess, sys\n"
                 "input(f'Exited with code {code}. Press Enter to close this window.')\n")
 
 
-def start_in_window(cmd: list[str], cwd: Path) -> bool:
+def start_in_window(cmd: list[str], cwd: Path, env: dict[str, str] | None = None) -> bool:
     try:
-        subprocess.Popen([sys.executable, "-c", _HOLD_WINDOW, *cmd], cwd=str(cwd),
+        subprocess.Popen([sys.executable, "-c", _HOLD_WINDOW, *cmd], cwd=str(cwd), env=env,
                          creationflags=subprocess.CREATE_NEW_CONSOLE)
     except OSError as exc:
         ui.tool_error(f"Could not start a new window: {exc}")
@@ -1120,7 +1121,7 @@ _KEYBOARD_EOF = "EOFError: EOF when reading a line"   # input() with no keyboard
 _PY_LAUNCHERS = {"python", "python3", "py", "python.exe", "python3.exe", "py.exe"}
 
 
-def offer_keyboard_window(command: str, result: str) -> str | None:
+def offer_keyboard_window(command: str, result: str, env: dict[str, str] | None = None) -> str | None:
     """The run_command side of run_code's offer: `python game.py [args]`, one
     command on a script under the working directory, that stopped at input().
     3 of 8 "run the game" probe runs went this way (2026-10-11). Asks the
@@ -1142,7 +1143,7 @@ def offer_keyboard_window(command: str, result: str) -> str | None:
         return None
     shown = " ".join([Path(tokens[0]).stem, path.name, *tokens[2:]])
     exe = shutil.which(tokens[0]) or sys.executable
-    if not (ui.confirm_new_window(shown) and start_in_window([exe, str(path), *tokens[2:]], cwd)):
+    if not (ui.confirm_new_window(shown) and start_in_window([exe, str(path), *tokens[2:]], cwd, env)):
         return None
     ui.tool_event("run", f"{path}  (new window)")
     printed = result.split("\n", 1)[1] if "\n" in result else ""   # without the "Exit code" line
@@ -1183,6 +1184,7 @@ def run_code_tool(
     output_limit: int,
     *,
     offer_window: bool = False,
+    env: dict[str, str] | None = None,
 ) -> str:
     """`offer_window`: the user asked for the program to be run or opened, so
     a page, or a program that waits on the keyboard or outlives the timeout,
@@ -1216,7 +1218,7 @@ def run_code_tool(
     shown = " ".join([Path(cmd_prefix[0]).stem, path.name, *[str(a) for a in run_args]])
 
     def _offered() -> bool:
-        if offer_window and ui.confirm_new_window(shown) and start_in_window(cmd, cwd):
+        if offer_window and ui.confirm_new_window(shown) and start_in_window(cmd, cwd, env):
             ui.tool_event("run", f"{path}  (new window)")
             return True
         return False
@@ -1229,7 +1231,7 @@ def run_code_tool(
         # below tells the model what that means.
         proc = subprocess.Popen(
             cmd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-            text=True, encoding="utf-8", errors="replace",
+            text=True, encoding="utf-8", errors="replace", env=env,
         )
     except (PermissionError, FileNotFoundError, OSError) as exc:
         raise RuntimeError(f"Failed to launch interpreter for {path.name}: {exc}") from exc

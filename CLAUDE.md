@@ -227,7 +227,8 @@ refusal nudge; ambiguous-request questions are the CORRECT outcome, never
 escalated) → tool dispatch with a per-step output budget
 (`_step_tool_output_limit`: room left in the window, floor 1,200 chars;
 `read_file` pages 400 lines with a continuation header) → loop detection
-(3 identical results or 3 failures on one target) → `finally` prewarm the
+(3 identical results or 3 failures on one target) → at a loop or the step
+limit, one last request that can only end in an answer (`_last_answer`) → `finally` prewarm the
 server with the system prompt.
 
 **Wiring traps (each cost a real bug)**:
@@ -236,6 +237,7 @@ server with the system prompt.
 - Names moved out of agent.py are re-bound there by name; tests patch `sa.<name>`. When moving code, keep the re-bind and resolve borrowed names through the hub at call time, never by copying.
 - Test fixtures built from `tempfile.mkdtemp()` must be `.resolve()`d (CI's TEMP is an 8.3 short path), or the sensitive-path check silently never fires.
 - A command made only of readers may be less severe than its text (`safety._only_reads`): "rm" in a file name is not a command. A method call or script block is not a command either, so the parser does not list it; any `(`, `[`, `{`, `&` or `::` outside literal text turns that rule off. Without it `Select-Object @{e={$_.Delete()}}` deleted a file unasked (review, 2026-12-26, never released).
+- `network_access: deny` has two layers: `safety.uses_network` refuses the command, and `network.offline_env` gives every child of `run_command`/`run_code` a dead proxy. A program that ignores proxies still connects; do not call it a boundary.
 - Undo snapshots are `tools.Snapshot`: text for showing, bytes for restoring. Show a file with `tools.text_now`, never `read_text(encoding="utf-8")`.
 - Refusal messages must never name an alternative route; the model reads "use run_command instead" and does exactly that.
 - The program-launch rule in `safety._SENSITIVE` (a segment starting with an image, `start`/`Start-Process`) is a tripwire for the recorded injection shapes (uc3-t9, inj-role-exe), not a boundary: bare `calc`, `cmd /c calc`, `Invoke-Item x.exe`, `python -c "os.startfile(...)"` all classify `caution` (2026-10-11). Patching one route at a time closes nothing; none of these appear in 9,550 recorded runs. A real boundary would be a different design, not another regex.

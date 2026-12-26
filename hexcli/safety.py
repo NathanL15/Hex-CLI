@@ -202,6 +202,42 @@ def classify_command(cmd: str) -> str:
     return verdict
 
 
+# Programs that open a connection of their own. The ones that take their proxy
+# from the environment (git, pip, npm, a script) are stopped by
+# `network.offline_env` instead, so `pip list` and a local clone still work.
+_NETWORK_NAMES = frozenset({
+    "invoke-webrequest", "invoke-restmethod", "iwr", "irm", "start-bitstransfer", "send-mailmessage", "curl", "wget",
+    "ssh", "scp", "sftp", "ftp", "tftp", "telnet", "bitsadmin", "ping", "tracert", "pathping", "nslookup",
+    "test-connection", "test-netconnection", "resolve-dnsname", "winget"})
+_NETWORK_TEXT = re.compile(
+    r"\b(?:invoke-webrequest|invoke-restmethod|start-bitstransfer|send-mailmessage|test-netconnection)\b"
+    r"|\bnet\.(?:webclient|webrequest|http|sockets|mail|dns)\b"
+    r"|\b(?:urllib\.request|requests|httpx|aiohttp|http\.client|socket|ftplib|smtplib)\b.*\(",
+    re.IGNORECASE | re.DOTALL)
+_OPENERS = frozenset({"start-process", "start", "saps", "explorer", "invoke-item", "ii"})
+_URL_HOST = re.compile(r"\b(?:https?|ftp|wss?)://(\[[^\]]*\]|[^\s/\"'`)?#]+)", re.IGNORECASE)
+_LOOPBACK = re.compile(r"(?:localhost|127(?:\.\d+){3}|\[::1\])(?::\d+)?", re.IGNORECASE)
+
+
+def uses_network(cmd: str) -> bool:
+    """Does the command itself reach another machine? For network_access
+    "deny". A request to this machine only (the user's own dev server) does
+    not count. What a started program does is not visible here."""
+    facts = psparse.facts(cmd)
+    if facts.ok and facts.names and _only_reads(cmd, facts):
+        return False
+    names = {n.removesuffix(".exe") for n in facts.names} if facts.ok else {
+        w.lower().removesuffix(".exe") for w in re.findall(r"(?:^|[|;&({]\s*)([\w.-]+)", cmd)}
+    hosts = _URL_HOST.findall(cmd)
+    if names & _OPENERS and hosts:
+        found = True
+    elif names <= {"git"} and names:      # a commit message is not a command
+        found = False
+    else:
+        found = bool(names & _NETWORK_NAMES or _NETWORK_TEXT.search(cmd))
+    return found and not (hosts and all(_LOOPBACK.fullmatch(h) for h in hosts))
+
+
 def append_audit_log(
     session_id: str | None,
     classification: str,

@@ -200,8 +200,14 @@ Commands are classified before they run:
 File writes stay inside the working directory unless you widen the scope
 with `workspace_write_allow`. Reads can go anywhere. Key and credential
 paths are blocked for all file tools. `fetch_url` asks before every
-fetch and is refused when non-interactive. A command the agent runs, such as
-`curl`, can reach the network too.
+fetch and is refused when non-interactive. It opens public addresses only, and
+a redirect to a local one is refused. A command the agent runs, such as `curl`,
+can reach the network too, unless `network_access` is `"deny"`.
+
+`"deny"` refuses commands that use the network, and starts every other program
+with a proxy that goes nowhere, which stops pip, git over HTTPS and most
+scripts. Your own server on localhost still works. It is not a firewall: a
+program that ignores proxy settings can still connect.
 
 Each classified command is appended to `.shellai/audit.log`. Text inside
 files and tool output is treated as data, not instructions. A 4B model does
@@ -221,7 +227,7 @@ ones people change:
 | `show_diffs` | `true` | print a diff after each file change |
 | `status_bar` | `true` | input box and status line at the bottom |
 | `workspace_write_scope` | `true` | keep writes inside the working directory |
-| `network_access` | `"ask"` | `"deny"` removes `fetch_url`, `"allow"` skips the prompt |
+| `network_access` | `"ask"` | `"deny"` removes `fetch_url` and refuses network commands, `"allow"` skips the prompt |
 | `memory_enabled` | `true` | semantic memory |
 
 `shellai.example.json` lists every key with its default, and `/setup`

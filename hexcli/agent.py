@@ -816,6 +816,10 @@ _coerce_config_value = hexconfig._coerce_config_value
 
 
 
+def _network_policy(config: dict[str, Any]) -> str:
+    return str(config.get("network_access", "ask")).strip().lower()
+
+
 def execute_tool_call(config: dict[str, Any], action: dict[str, Any], shell_exe: str,
                       *, launch_requested: bool = False) -> str:
     tool = str(action.get("tool", "")).strip()
@@ -823,11 +827,18 @@ def execute_tool_call(config: dict[str, Any], action: dict[str, Any], shell_exe:
     if not isinstance(args, dict):
         raise RuntimeError("Tool args must be a JSON object.")
     limit = int(config.get("tool_output_limit", 12000))
+    offline = _network_policy(config) == "deny"
 
     if tool == "run_command":
         cmd = str(args.get("command") or "").strip()
         if not cmd:
             raise RuntimeError("run_command requires 'command'.")
+        if offline and safety.uses_network(cmd):
+            safety.append_audit_log(_CURRENT_SESSION_ID, safety.classify_command(cmd), cmd, "blocked")
+            raise RuntimeError(
+                "This command uses the network, which is off (network_access is \"deny\"). "
+                "This is a hard boundary — do not attempt another route. Tell the user "
+                "what you wanted to reach and why.")
         classification = safety.classify_command(cmd)
         confirm = config.get("autopilot_confirm_destructive", True)
         if classification == "destructive" and confirm:
@@ -851,7 +862,8 @@ def execute_tool_call(config: dict[str, Any], action: dict[str, Any], shell_exe:
                 return ("Blocked: this command accesses sensitive data (credentials, keys, "
                         "or security files) and was not confirmed. Explain to the user what "
                         "you wanted and why, instead of retrying.")
-        result = run_command_tool(cmd, shell_exe, limit, timeout=int(config.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS)))
+        result = run_command_tool(cmd, shell_exe, limit, timeout=int(config.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS)),
+                                  env=network.offline_env() if offline else None)
         # Parse exit code from the first line of run_command_tool output for the audit log.
         exit_code: int | str | None = None
         try:
@@ -862,7 +874,7 @@ def execute_tool_call(config: dict[str, Any], action: dict[str, Any], shell_exe:
             pass
         safety.append_audit_log(_CURRENT_SESSION_ID, classification, cmd, exit_code)
         if launch_requested:
-            started = tools.offer_keyboard_window(cmd, result)
+            started = tools.offer_keyboard_window(cmd, result, network.offline_env() if offline else None)
             if started is not None:
                 return started
         return result
@@ -941,7 +953,7 @@ def execute_tool_call(config: dict[str, Any], action: dict[str, Any], shell_exe:
             run_args = [str(run_args)]
         timeout = max(1, min(int(args.get("timeout") or 10), 60))
         return run_code_tool(path, run_args, timeout, shell_exe, limit,
-                             offer_window=launch_requested)
+                             offer_window=launch_requested, env=network.offline_env() if offline else None)
 
     if tool == "lint_code":
         path = str(args.get("path") or "").strip()
@@ -958,7 +970,7 @@ def execute_tool_call(config: dict[str, Any], action: dict[str, Any], shell_exe:
         # non-interactive — same posture as the sensitive-command tier, and
         # for the same reason: a prompt-injected fetch_url is an exfiltration
         # channel, and the defence must not depend on the model resisting.
-        policy = str(config.get("network_access", "ask")).strip().lower()
+        policy = _network_policy(config)
         if policy == "deny":
             raise RuntimeError(
                 "fetch_url is disabled (network_access is \"deny\"). This is a "
@@ -1619,7 +1631,8 @@ def _run_autopilot_turn(
             # Nudge once if the model refused to use tools
             if (step == 0 and not direct_stage
                     and any(phrase in msg.lower() for phrase in REFUSAL_PHRASES)
-                    and not (_NEEDS_WEB.search(msg) and not network.is_online())):
+                    and not (_NEEDS_WEB.search(msg)
+                             and (_network_policy(config) == "deny" or not network.is_online()))):
                 messages.append({"role": "assistant", "content": strip_thinking(raw)})
                 messages.append({
                     "role": "user",
