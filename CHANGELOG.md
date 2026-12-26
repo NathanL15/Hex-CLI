@@ -5,6 +5,8 @@ otherwise.
 
 ## Unreleased
 
+## 3.0.0 — 2026-12-26
+
 ### Model
 
 - The model is now Qwen3.5-4B, fine-tuned on Hex's own agent runs. It runs on
@@ -18,9 +20,10 @@ otherwise.
   passed, against 33.2 % for 2.24.2. Both ran on cloud GPUs, with the older model
   at full precision and a lower step limit. Without that limit it could have
   reached 38 % at most.
-- On the NPU, the release suite of 50 cases went from 476 of 600 runs to 138 of
-  150. The median run went from 6.5 s to 10.0 s because the model thinks first,
-  the mean from 11.2 s to 12.0 s, and the longest from 209 s to 84 s.
+- On the NPU, 138 of 150 runs of the 50-case release suite passed. The last full
+  measurement of the older model, on 2.22.2, was 476 of 600. The median run went
+  from 6.5 s to 10.0 s because the model thinks first, the mean from 11.2 s to
+  12.0 s, and the longest from 209 s to 84 s.
 - The model thinks briefly before each step. Hex turns that off when there is
   too little of the window left for the answer, and `geniex.think` turns it off
   for good. Thinking that passes 1,200 tokens without an answer is stopped and

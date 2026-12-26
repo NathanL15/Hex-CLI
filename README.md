@@ -276,14 +276,15 @@ curl -L -o ~\.shellai\onnx\tokenizer.json https://huggingface.co/sentence-transf
 
 Share of runs that passed, judged by what the agent changed or answered:
 
-| | 2.24 (Qwen3-4B) | 3.0 |
+| | 2.x (Qwen3-4B) | 3.0 |
 |---|---|---|
 | 159 tasks kept out of training and tuning, 5 runs each, on cloud GPUs | 33 % | 78 % |
 | Release suite, 50 cases, on the NPU | 79 % | 92 % |
 | Median run of the release suite | 6.5 s | 10.0 s |
 
-The older model ran the first set at full precision and with a lower step
-limit, which cost it 5 points at most. The step from 2.24 to 3.0 is the
+The first row is 2.24.2, the other two are 2.22.2, the last version measured on
+the whole suite. The older model ran the first set at full precision and with a
+lower step limit, which cost it 5 points at most. The step to 3.0 is the
 fine-tuned model, a much shorter prompt and thinking before each step
 together.
 
@@ -292,8 +293,8 @@ together.
 - A 4B model. It handles small, well-defined edits and questions about a
   codebase. It is not a match for a hosted frontier model on large or vague
   tasks.
-- 4,096 tokens of context by default. A larger one is not tested. History is compacted often, and long files are
-  read in pages.
+- 4,096 tokens of context by default. A larger one is not tested. History is
+  compacted often, and long files are read in pages.
 - About 17 tokens per second on a Snapdragon X Elite. The model thinks
   briefly before each step, so a step takes several seconds. Set `think` to
   `false` under `geniex` in the config for faster, less careful answers.
