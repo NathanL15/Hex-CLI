@@ -296,7 +296,8 @@ def openai_chat(
         return ""
     global LAST_FINISH_REASON
     LAST_FINISH_REASON = str(choices[0].get("finish_reason") or "")
-    return str((choices[0].get("message") or {}).get("content", "")).strip()
+    # A reply that ran out of tokens while thinking has "content": null.
+    return str((choices[0].get("message") or {}).get("content") or "").strip()
 
 
 def _openai_stream_chat(

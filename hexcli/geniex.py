@@ -28,6 +28,7 @@ MODEL = "hex/qwen3.5-4b"
 PORT = 11436          # npurun has 11435, a GenieX of the user's own 18181
 CONTEXT = 4096
 OUTPUT_RESERVE = 400
+THINK_ROOM = 1200      # least room for a reply that thinks first: longest seen 1,191 tokens
 # What the Genie bundle's config fixes for Qwen3, and what every benchmark
 # run used. GenieX takes sampling from the request.
 SAMPLING: dict[str, Any] = {"temperature": 0.8, "top_k": 40, "top_p": 0.95, "seed": 42}
@@ -81,7 +82,10 @@ def shape(config: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
     room = max(1, context - sum(map(_tokens, messages)) - 16)
     out = {"model": payload["model"], "messages": messages, "stop": payload.get("stop"),
            "max_tokens": min(int(payload.get("max_tokens") or room), room),
-           **SAMPLING, "enable_think": False}   # also: more than nctx would reload the model
+           **SAMPLING}   # max_tokens: more than nctx would reload the model
+    # Always sent: the tuned file's own template thinks unless told not to.
+    # Without room to finish, a thinking reply ends before its answer starts.
+    out["enable_think"] = bool((config.get("geniex") or {}).get("think")) and out["max_tokens"] >= THINK_ROOM
     if "stream" in payload:
         out["stream"] = payload["stream"]
     out.update(_draft(config))

@@ -54,6 +54,15 @@ def test_json_replies_are_asked_for_in_the_system_message() -> None:
     assert geniex.shape(_config(), p)["messages"][0]["content"] == "S"
 
 
+def test_thinking_is_a_setting_and_needs_room() -> None:
+    short = [{"role": "system", "content": "s"}, {"role": "user", "content": "q"}]
+    payload = {"model": "m", "messages": short, "max_tokens": 4096}
+    assert geniex.shape({"geniex": {}}, payload)["enable_think"] is False
+    assert geniex.shape({"geniex": {"think": True}}, payload)["enable_think"] is True
+    full = {**payload, "messages": [*short, {"role": "user", "content": "x" * 12800}]}
+    assert geniex.shape({"geniex": {"think": True}}, full)["enable_think"] is False
+
+
 def test_the_draft_head_is_used_when_the_config_names_it() -> None:
     p = {"model": "hex/m", "messages": [{"role": "user", "content": "q"}]}
     with tempfile.TemporaryDirectory() as tmp:
