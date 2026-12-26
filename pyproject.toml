@@ -29,6 +29,7 @@ dependencies = [
 
 [project.optional-dependencies]
 dev = ["ruff>=0.4"]
+pdf = ["pypdf>=4"]
 
 [project.scripts]
 hex = "hexcli.launcher:main"

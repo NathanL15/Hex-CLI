@@ -704,6 +704,7 @@ HELP_TEXT = textwrap.dedent("""
       /config [key [value]]   view or set a config value for this session
       /setup                  config wizard, writes the config file
       /memory [status|list|search|clear|prune]   the memory store
+      /library [add|remove|search]               documents to answer from
       /cwd [path]             show or change the working directory
       /exit                   quit
 
@@ -757,6 +758,7 @@ TOOLS_HELP = textwrap.dedent("""
       run_code(path, args, timeout)             run a script in a sandbox
       lint_code(path)                           run ruff; needs ruff on PATH
       search_memory(query, top_k)               recall prior sessions
+      search_library(query, top_k)              search the documents you added
       fetch_url(url, max_chars)                 fetch a URL as readable text
       batch(actions)                            up to 8 read-only tools at once
       delegate(task)                            a sub-agent of up to 5 steps

@@ -29,6 +29,7 @@ from hexcli import (
     diffview,
     distribution,
     http_client,
+    library,
     llm,
     lockfile,
     memory,
@@ -313,6 +314,10 @@ def build_autopilot_prompt(
     # search_memory — inject when query references past sessions
     if any(kw in q for kw in _MEMORY_KW):
         prompt += "\n\n    " + _SEARCH_MEMORY_SCHEMA
+
+    # search_library — inject when a saved document covers the question
+    if library.covers(query):
+        prompt += "\n\n    " + prompts._LIBRARY_SCHEMA
 
     # lint_code — inject when ruff present and query/context suggests linting
     if _RUFF and (
@@ -894,6 +899,11 @@ def execute_tool_call(config: dict[str, Any], action: dict[str, Any], shell_exe:
             raise RuntimeError("search_memory requires 'query'.")
         top_k = max(1, min(int(args.get("top_k") or 3), 10))
         return memory.search_memory_tool(config, query_text, top_k)
+    if tool == "search_library":
+        query_text = str(args.get("query") or "").strip()
+        if not query_text:
+            raise RuntimeError("search_library requires 'query'.")
+        return library.search_library_tool(query_text, max(1, min(int(args.get("top_k") or 3), 5)))
     if tool == "run_code":
         path = str(args.get("path") or "").strip()
         if not path:
@@ -1200,7 +1210,7 @@ def _run_autopilot_turn(
     # the trimming experiment's degradation fingerprint (agentic-3 3/3->1/3,
     # degenerate old_string anchors).
     split_on = bool(config.get("prompt_split", True)) and not config_system
-    direct_stage = split_on and _route_direct(query)
+    direct_stage = split_on and _route_direct(query) and not library.covers(query)
     if direct_stage:
         system_prompt = build_direct_prompt(cwd)
         max_steps = min(max_steps, 4)

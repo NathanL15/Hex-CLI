@@ -28,7 +28,7 @@ TOOL_NAMES = frozenset({
     "run_command", "read_file", "edit_file", "write_file",
     "append_file", "list_directory", "search_files", "find_files",
     "verify_syntax", "search_memory", "run_code",
-    "fetch_url", "batch", "delegate",
+    "fetch_url", "batch", "delegate", "search_library",
     *(["lint_code"] if _RUFF else []),
 })
 

@@ -232,6 +232,12 @@ _SEARCH_MEMORY_SCHEMA = textwrap.dedent("""
     {"action":"search_memory","args":{"query":"<short restatement keeping concrete nouns>","top_k":3}}
 """).strip()
 
+_LIBRARY_SCHEMA = textwrap.dedent("""
+    The user saved documents (notes, books, manuals) that cover this question. Search them before
+    answering, answer from what they say, and name the document. If they do not say, tell the user so:
+    {"action":"search_library","args":{"query":"<the subject, in a few words>"}}
+""").strip()
+
 _FETCH_URL_SCHEMA = textwrap.dedent("""
     Fetch and read a web page (http/https only; private IPs and file:// are blocked):
     {"action":"fetch_url","args":{"url":"https://example.com/docs/api"}}

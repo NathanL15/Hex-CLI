@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import sqlite3
 import subprocess
 import sys
 import time
@@ -58,7 +59,7 @@ sa = _AgentProxy()
 REPL_COMMANDS = (
     "/help", "/exit", "/quit", "/clear", "/history", "/resume", "/new",
     "/compact", "/config", "/memory", "/tools", "/undo", "/stats", "/diff",
-    "/doctor", "/cwd", "/search", "/setup", "/context",
+    "/doctor", "/cwd", "/search", "/setup", "/context", "/library",
 )
 
 
@@ -183,6 +184,36 @@ def _handle_memory_cmd(query: str, config: dict[str, Any]) -> None:
 
     else:
         print("  Usage: /memory [status|list [n]|search <query>|clear|prune]")
+
+
+def _handle_library_cmd(query: str) -> None:
+    from hexcli import library
+    parts = query.split(None, 2)
+    sub = parts[1].lower() if len(parts) > 1 else "list"
+    rest = parts[2].strip().strip('"') if len(parts) > 2 else ""
+    try:
+        if sub == "list" and not rest:
+            found = library.roots()
+            for root, n in found:
+                print(f"  {root}  {n} file{'' if n == 1 else 's'}")
+            if not found:
+                sa.cprint("  The library is empty. Add documents with /library add <path>.", sa.C.DIM)
+        elif sub == "add" and rest:
+            with ui.Spinner("reading documents"):
+                done, left = library.add(rest)
+            for name, why in left[:10]:
+                sa.cprint(f"  Skipped {name}: {why}", sa.C.YELLOW)
+            if len(left) > 10:
+                sa.cprint(f"  Skipped {len(left) - 10} more files.", sa.C.YELLOW)
+            sa.cprint("  Library updated." if done else "  Nothing was added.", sa.C.DIM)
+        elif sub == "remove" and rest:
+            sa.cprint("  Removed from the library." if library.remove(rest) else "  That is not in the library.", sa.C.DIM)
+        elif sub == "search" and rest:
+            print(f"\n{library.search_library_tool(rest, 5)}\n")
+        else:
+            print("  Usage: /library [list|add <path>|remove <path>|search <words>]")
+    except (OSError, ValueError, RuntimeError, sqlite3.Error) as exc:
+        sa.cprint(f"  {exc}", sa.C.YELLOW)
 
 
 def _show_stats(config: dict[str, Any], tel: Any, session: dict[str, Any]) -> None:
@@ -668,6 +699,11 @@ def run_repl(config: dict[str, Any]) -> int:
         # ── memory ────────────────────────────────────────────────────────
         if norm == "/memory" or norm.startswith("/memory "):
             _handle_memory_cmd(query.strip(), config)
+            continue
+
+        # ── library ───────────────────────────────────────────────────────
+        if norm == "/library" or norm.startswith("/library "):
+            _handle_library_cmd(query.strip())
             continue
 
         # Custom commands — user-authored prompt templates. Consulted only
