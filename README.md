@@ -249,7 +249,8 @@ This downloads GenieX 0.14.0 from Qualcomm's release and the model from
 Hex's, checks both against a SHA-256, and runs Qualcomm's installer. A
 newer GenieX that is already there is used as it is. An older one is
 replaced only if you agree. To add a model you downloaded yourself, join the
-release's two parts first:
+two parts of [its release](https://github.com/NathanL15/Hex-CLI/releases/tag/model-r2)
+first:
 
 ```powershell
 cmd /c copy /b "hex-qwen3.5-4b-r2-q4_0.gguf.1"+"hex-qwen3.5-4b-r2-q4_0.gguf.2" hex-qwen3.5-4b-r2-q4_0.gguf
