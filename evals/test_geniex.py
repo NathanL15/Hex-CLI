@@ -243,6 +243,7 @@ def test_the_launcher_and_doctor_name_what_is_missing() -> None:
     with tempfile.TemporaryDirectory() as tmp, \
             mock.patch.dict(os.environ, {"HEXCLI_HOME": tmp, "LOCALAPPDATA": tmp, "HEX_RUNTIME": "geniex"}), \
             mock.patch.object(launcher, "_hold_window"), \
+            mock.patch("hexcli.ui.confirm_or_deny", return_value=False), \
             mock.patch.object(launcher, "run_npurun_path", side_effect=AssertionError("npurun started")), \
             mock.patch.object(sys, "argv", ["hex"]):
         assert launcher.main() == 1
