@@ -131,6 +131,15 @@ def test_lean_messages_name_files_relative_to_the_folder() -> None:
     assert sa._relative_paths(kept, root) == kept, "text from inside a file is never rewritten"
 
 
+def test_a_note_before_the_action_is_read_and_never_shown() -> None:
+    from hexcli import prompts
+    out, seen, _ = _run([{"note": "a.txt is named", "action": "read_file", "args": {"path": "a.txt"}},
+                         {"note": 'x is 41, so "yes"', "action": "finish", "message": "Yes, 41."}],
+                        {"a.txt": "x"}, prompt_shape="note")
+    assert out == "Yes, 41." and "x" in seen[1], (out, seen)
+    assert prompts._NOTE_TEMPLATE.count('{{"note":"...","action"') == prompts._LEAN_TEMPLATE.count('{{"action"')
+
+
 def test_tool_result_wrapper_is_what_the_chat_template_looks_for() -> None:
     _out, seen, _ = _run([{"action": "list_directory", "args": {"path": "."}}, _done()], {"a.txt": "x"},
                          tool_result_tag=True)

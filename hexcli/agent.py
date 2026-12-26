@@ -289,6 +289,8 @@ def _autopilot_template(query: str, recent_tools: list[str]) -> str:
     # turn there is no active config, and a hardcoded default here would drift
     # from the shipped one silently.
     stable = bool(config.get("prompt_stable_prefix", DEFAULT_CONFIG["prompt_stable_prefix"]))
+    if config.get("prompt_shape") == "note":
+        return prompts._NOTE_TEMPLATE_STABLE if stable else prompts._NOTE_TEMPLATE
     if config.get("prompt_shape") == "lean":
         return prompts._LEAN_TEMPLATE_STABLE if stable else prompts._LEAN_TEMPLATE
     if drop := set(config.get("drop_rules") or ()):
@@ -354,7 +356,7 @@ def build_autopilot_prompt(
         prompt += "\n\n    " + _BATCH_SCHEMA
 
     # delegate — inject in outer loop only (not inside a delegate run)
-    if not _in_delegate and (_ACTIVE_CONFIG or {}).get("prompt_shape") != "lean":
+    if not _in_delegate and (_ACTIVE_CONFIG or {}).get("prompt_shape") not in ("lean", "note"):
         prompt += "\n\n    " + _DELEGATE_SCHEMA
 
     return prompt
@@ -1622,7 +1624,7 @@ def _run_autopilot_turn(
             if config.get("auto_verify") and tool_name in _MUTATING_TOOLS and tool_path:
                 report, _checked_ok = _check_change(str(tool_path), _before, shell_exe)
                 tool_output += report
-            if config.get("prompt_shape") == "lean" and tool_name not in ("read_file", "run_code", "run_command"):
+            if config.get("prompt_shape") in ("lean", "note") and tool_name not in ("read_file", "run_code", "run_command"):
                 tool_output = _relative_paths(tool_output, cwd)
             if turn:
                 turn.record_tool(tool_name, action.get("args", {}), time.monotonic() - tool_start,
@@ -1631,7 +1633,7 @@ def _run_autopilot_turn(
             raise
         except Exception as exc:
             tool_output = f"Error: {exc}"
-            if config.get("prompt_shape") == "lean":
+            if config.get("prompt_shape") in ("lean", "note"):
                 tool_output = _relative_paths(tool_output, cwd)
             tool_status = "error"
             ui.tool_error(str(exc))
