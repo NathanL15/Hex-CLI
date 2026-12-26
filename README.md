@@ -103,7 +103,7 @@ checkout without the package installed, `python launcher.py` and
 | `/search <text>` | find past sessions by content |
 | `/diff` | show what the agent changed this turn |
 | `/handoff` | leave the session's requests, changes and failures for Claude Code in `.shellai/handoff-to-claude.md`, or pick up the note it left for Hex |
-| `/undo` | revert the last exchange, including any files it wrote |
+| `/undo` | revert the last exchange and the files it wrote. What a command did, such as a delete, stays done |
 | `/stats` | turns, time, tokens, context usage |
 | `/context` | how full the context is and when it will compact |
 | `/compact` | compress the history now |
@@ -199,9 +199,9 @@ Commands are classified before they run:
 
 File writes stay inside the working directory unless you widen the scope
 with `workspace_write_allow`. Reads can go anywhere. Key and credential
-paths are blocked for all file tools. `fetch_url` is the only tool that
-touches the network; it asks before every fetch and is refused when
-non-interactive.
+paths are blocked for all file tools. `fetch_url` asks before every
+fetch and is refused when non-interactive. A command the agent runs, such as
+`curl`, can reach the network too.
 
 Each classified command is appended to `.shellai/audit.log`. Text inside
 files and tool output is treated as data, not instructions. A 4B model does
