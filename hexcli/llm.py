@@ -297,7 +297,11 @@ def openai_chat(
     global LAST_FINISH_REASON
     LAST_FINISH_REASON = str(choices[0].get("finish_reason") or "")
     # A reply that ran out of tokens while thinking has "content": null.
-    return str((choices[0].get("message") or {}).get("content") or "").strip()
+    message = choices[0].get("message") or {}
+    reply = str(message.get("content") or "").strip()
+    if config.get("geniex"):
+        geniex.remember(reply, str(message.get("reasoning_content") or ""))
+    return reply
 
 
 def _openai_stream_chat(
@@ -348,6 +352,7 @@ def _openai_stream_chat(
             line_q.put(None)
 
     parts: list[str] = []
+    thinking: list[str] = []
     tok = 0
     renderer = _make_live_renderer(config, label)
 
@@ -383,6 +388,7 @@ def _openai_stream_chat(
                     choices = data.get("choices") or []
                     if not choices:
                         continue
+                    thinking.append((choices[0].get("delta") or {}).get("reasoning_content") or "")
                     delta = (choices[0].get("delta") or {}).get("content", "")
                     if delta:
                         parts.append(delta)
@@ -405,6 +411,8 @@ def _openai_stream_chat(
 
         if renderer is not None:
             renderer.finish()
+        if config.get("geniex"):
+            geniex.remember("".join(parts), "".join(thinking))
         return "".join(parts), tok
     finally:
         if renderer is not None:

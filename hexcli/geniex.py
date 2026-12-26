@@ -74,12 +74,38 @@ def _fit(messages: list[dict[str, str]], budget: int) -> list[dict[str, str]]:
     return head + kept[::-1]
 
 
+_THOUGHTS: dict[str, str] = {}      # a reply of this turn -> the thinking in front of it
+
+
+def remember(reply: str, thinking: str) -> None:
+    if len(_THOUGHTS) > 64:
+        _THOUGHTS.clear()
+    if reply.strip() and thinking.strip():
+        _THOUGHTS[reply.strip()] = thinking.strip()
+
+
+def _with_thoughts(messages: list[dict[str, str]]) -> list[dict[str, str]]:
+    """This turn's replies with their thinking in front, as the model's own
+    template keeps them until the next question. The request then extends the
+    one before it, and the server reads only what is new."""
+    start = max((i for i, m in enumerate(messages) if m["role"] == "user"
+                 and not m["content"].strip().startswith("<tool_response>")), default=0)
+    return [{**m, "content": f"<think>\n{_THOUGHTS[m['content'].strip()]}\n</think>\n\n{m['content'].strip()}"}
+            if i > start and m["role"] == "assistant" and m["content"].strip() in _THOUGHTS else m
+            for i, m in enumerate(messages)]
+
+
 def shape(config: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
     """The payload GenieX should get for one built for npurun."""
     context = int((config.get("geniex") or {}).get("context") or CONTEXT)
     messages = [{"role": m["role"], "content": m.get("content") or ""} for m in payload["messages"]]
     if (payload.get("response_format") or {}).get("type") == "json_object":
         messages = _with_json_hint(messages)
+    think = bool((config.get("geniex") or {}).get("think"))
+    if think:
+        kept = _with_thoughts(messages)
+        if sum(map(_tokens, kept)) + THINK_ROOM + 16 <= context:
+            messages = kept
     messages = _fit(messages, context - OUTPUT_RESERVE)
     room = max(1, context - sum(map(_tokens, messages)) - 16)
     out = {"model": payload["model"], "messages": messages, "stop": payload.get("stop"),
@@ -87,7 +113,7 @@ def shape(config: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
            **SAMPLING}   # max_tokens: more than nctx would reload the model
     # Always sent: the tuned file's own template thinks unless told not to.
     # Without room to finish, a thinking reply ends before its answer starts.
-    out["enable_think"] = bool((config.get("geniex") or {}).get("think")) and out["max_tokens"] >= THINK_ROOM
+    out["enable_think"] = think and out["max_tokens"] >= THINK_ROOM
     if "stream" in payload:
         out["stream"] = payload["stream"]
     out.update(_draft(config))

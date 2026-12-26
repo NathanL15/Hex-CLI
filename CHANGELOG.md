@@ -12,6 +12,8 @@ the Hexagon NPU, not single-run anecdotes.
   reminder, dropping the oldest messages past the budget, the reply cap.
   `geniex.think` lets the model think before it answers; Hex turns it off for
   a request that leaves too little of the window for the answer.
+  Within a turn the thinking goes back with the reply it led to, as the
+  model's template expects, so each step reads only what is new.
 - `/handoff` leaves the session for Claude Code in
   `.shellai/handoff-to-claude.md`: requests and answers, every changed file as
   a diff against its state before the session, other files changed meanwhile,

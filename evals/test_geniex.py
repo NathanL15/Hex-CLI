@@ -63,6 +63,23 @@ def test_thinking_is_a_setting_and_needs_room() -> None:
     assert geniex.shape({"geniex": {"think": True}}, full)["enable_think"] is False
 
 
+def test_thinking_is_sent_back_within_a_turn_only() -> None:
+    first, second = '{"action":"read_file","args":{}}', '{"action":"finish","message":"x"}'
+    config, wrap = {"geniex": {"think": True}}, "<tool_response>\nTool output:\nok\n</tool_response>"
+    turn = [{"role": "system", "content": "s"}, {"role": "user", "content": "q"},
+            {"role": "assistant", "content": first}, {"role": "user", "content": wrap}]
+    with mock.patch.dict(geniex._THOUGHTS, {}, clear=True):
+        geniex.remember(first + "\n", "\nlook first\n")
+        geniex.remember(second, "")
+        sent = geniex.shape(config, {"model": "m", "messages": turn})["messages"]
+        assert sent[2]["content"] == f"<think>\nlook first\n</think>\n\n{first}"
+        assert geniex.shape({"geniex": {}}, {"model": "m", "messages": turn})["messages"][2]["content"] == first
+        later = [*turn, {"role": "assistant", "content": second}, {"role": "user", "content": "next question"}]
+        assert geniex.shape(config, {"model": "m", "messages": later})["messages"][2]["content"] == first
+        full = [*turn[:3], {"role": "user", "content": wrap + "x" * 11800 + "</tool_response>"}]
+        assert geniex.shape(config, {"model": "m", "messages": full})["messages"][2]["content"] == first
+
+
 def test_the_draft_head_is_used_when_the_config_names_it() -> None:
     p = {"model": "hex/m", "messages": [{"role": "user", "content": "q"}]}
     with tempfile.TemporaryDirectory() as tmp:
