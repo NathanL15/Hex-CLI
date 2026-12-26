@@ -35,10 +35,16 @@ def render(messages: list[dict[str, str]], opening: str = "") -> str:
     """npurun's transcript: the bundle's chat template with the JSON hint
     appended to the system message."""
     parts = []
+    # Its template also keeps that opening on every reply after the last real question. A tool result is not
+    # one when it is wrapped in <tool_response>, so with Hex's tool_result_tag the replies before it keep theirs.
+    asked = max((i for i, m in enumerate(messages) if m["role"] == "user" and not (
+        m["content"].strip().startswith("<tool_response>") and m["content"].strip().endswith("</tool_response>"))), default=-1)
     for i, m in enumerate(messages):
         text = m["content"] + (f"\n\n{HINT}" if i == 0 and m["role"] == "system" else "")
         if opening:   # Qwen3.5's template trims every message, Qwen3's does not
             text = text.strip()
+            if m["role"] == "assistant" and i > asked:
+                text = opening + text
         parts.append(f"<|im_start|>{m['role']}\n{text}{END}\n")
     return "".join(parts) + "<|im_start|>assistant\n" + opening
 

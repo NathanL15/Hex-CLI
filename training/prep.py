@@ -29,7 +29,7 @@ def canonical(completion: str) -> tuple[dict, str]:
 
 
 def failed(result: str) -> bool:
-    return result.removeprefix("Tool output:").lstrip().startswith("Error:")
+    return result.removeprefix("<tool_response>\n").removeprefix("Tool output:").lstrip().startswith("Error:")
 
 
 def clean_run(steps: list[dict]) -> tuple[list[dict], collections.Counter]:

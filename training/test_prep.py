@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from training.prep import clean_run  # noqa: E402
+from training.prep import clean_run, failed  # noqa: E402
 
 
 def run(*steps: tuple[dict, str]) -> list[dict]:
@@ -59,6 +59,22 @@ def test_an_answer_that_only_describes_an_action_is_dropped() -> None:
 
 def test_steps_naming_the_machine_are_dropped() -> None:
     assert actions(run((DONE, r"C:\Temp\hexeval_ab12\a.txt"))) == []
+
+
+def test_wrapped_error_is_a_failed_call() -> None:
+    assert failed("<tool_response>\nTool output:\nError: no such file\n</tool_response>")
+    assert not failed("<tool_response>\nTool output:\nfine\n</tool_response>")
+
+
+def test_replies_after_the_last_question_keep_their_opening() -> None:
+    """Qwen3.5's template, checked against the official file on 3,000 examples (2026-12-25)."""
+    from training.train_lora import NO_THINK, render
+    call, plain = {"role": "assistant", "content": "{}"}, "Tool output:\nx"
+    ask = [{"role": "system", "content": "s"}, {"role": "user", "content": "q"}, call]
+    wrapped = render([*ask, {"role": "user", "content": f"<tool_response>\n{plain}\n</tool_response>"}], NO_THINK)
+    assert wrapped.startswith(render(ask[:2], NO_THINK) + "{}"), "each step extends the prompt before it"
+    assert render([*ask, {"role": "user", "content": plain}], NO_THINK).count(NO_THINK) == 1
+    assert NO_THINK not in render(ask)
 
 
 if __name__ == "__main__":
