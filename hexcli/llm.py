@@ -289,7 +289,7 @@ def openai_chat(
             {"Authorization": f"Bearer {api_key}"}, int(config["timeout_seconds"])
         )
     except urllib.error.HTTPError as exc:
-        if exc.code == 400 and (less := geniex.smaller(config)):
+        if exc.code == 400 and (less := geniex.smaller(config, messages)):
             return openai_chat(less, messages, token_key, json_format=json_format)
         raise
     choices = resp.get("choices") or []
@@ -439,7 +439,7 @@ def _openai_stream_chat(
             geniex.remember("".join(parts), "".join(thinking))
         return "".join(parts), tok
     except urllib.error.HTTPError as exc:
-        if exc.code == 400 and (less := geniex.smaller(config)):
+        if exc.code == 400 and (less := geniex.smaller(config, messages)):
             return _openai_stream_chat(less, messages, token_key, label=label, json_format=json_format)
         raise
     finally:

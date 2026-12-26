@@ -28,6 +28,7 @@ from hexcli import (
     compaction,
     diffview,
     distribution,
+    geniex,
     http_client,
     library,
     llm,
@@ -1053,6 +1054,19 @@ def _step_tool_output_limit(config: dict[str, Any], messages: list[dict[str, str
     return max(_TOOL_OUTPUT_MIN_CHARS, min(ceiling, room_chars))
 
 
+def _dense_output_limit(config: dict[str, Any], messages: list[dict[str, str]], output: str, limit: int) -> int:
+    """`limit` in characters, or less when this output is denser than prose
+    and would not fit the window. A file of numbers is about a token a
+    character. npurun counts four characters a token itself, so its limit stays."""
+    if not config.get("geniex"):
+        return limit
+    window = int(config.get("context_window_tokens") or _DEFAULT_INPUT_BUDGET_TOKENS)
+    room = max(_TOOL_OUTPUT_MIN_CHARS // 4, window - geniex.used(messages) - _TOOL_OUTPUT_RESERVE_TOKENS)
+    shown = trim_tool_output(output, limit)
+    size = geniex.count(shown)
+    return limit if size <= room else max(_TOOL_OUTPUT_MIN_CHARS // 4, len(shown) * room * 19 // (size * 20))
+
+
 def _loop_target(args: dict[str, Any]) -> str:
     """What a tool call is aimed at, for loop detection.
 
@@ -1247,7 +1261,7 @@ def _prefetch_named(config: dict[str, Any], query: str, cwd: str, messages: list
                                        launch_requested=False)
         except Exception:       # a protected file: leave it to the model's own call and its refusal
             continue
-        if len(output) > limit:
+        if len(output) > _dense_output_limit(config, messages, output, limit):
             continue
         _probe(probe, "on_tool", 0, "read_file", action["args"], output, time.monotonic() - started, "ok")
         messages.append({"role": "assistant",
@@ -1617,6 +1631,11 @@ def _run_autopilot_turn(
             tool_output = execute_tool_call(
                 {**config, "tool_output_limit": step_limit}, action, shell_exe,
                 launch_requested=_launch_requested)
+            dense = _dense_output_limit(config, messages, tool_output, step_limit)
+            if dense < step_limit:
+                step_limit = dense
+                if tool_name == "read_file":        # a shorter page, so its header names the lines it shows
+                    tool_output = execute_tool_call({**config, "tool_output_limit": dense}, action, shell_exe)
             if config.get("auto_verify") and tool_name in _MUTATING_TOOLS and tool_path:
                 report, _checked_ok = _check_change(str(tool_path), _before, shell_exe)
                 tool_output += report

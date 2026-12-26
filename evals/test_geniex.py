@@ -21,7 +21,7 @@ from unittest import mock
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from hexcli import doctor, geniex, launcher, llm, repl  # noqa: E402
+from hexcli import agent, doctor, geniex, launcher, llm, repl  # noqa: E402
 
 
 def _msg(role: str, n: int, mark: str = "x") -> dict[str, str]:
@@ -295,11 +295,36 @@ def test_dense_text_counts_as_what_it_is() -> None:
     a file of numbers at a quarter of its size, and the server refused it."""
     for text, real in (("4821,337.2050,2026-03-14,918273645\n" * 50, 1750), ("invoice482 sensor17 total903 " * 100, 1100),
                        ("The quick brown fox jumps over the lazy dog. " * 40, 400)):
-        assert 0.8 <= geniex._count(text) / real <= 1.3, (text[:20], geniex._count(text), real)
+        assert 0.8 <= geniex.count(text) / real <= 1.3, (text[:20], geniex.count(text), real)
     rows = "\n".join(f"{i * 7919 % 9999},{i * 31.4159:.4f},2026-03-{i % 28 + 1:02}" for i in range(2000))
     out = geniex.shape(_config(), {"model": "m", "messages": [{"role": "system", "content": "s"}, {"role": "user", "content": rows}]})
     assert sum(map(geniex._tokens, out["messages"])) <= geniex.CONTEXT - geniex.OUTPUT_RESERVE
     assert geniex._tokens(out["messages"][-1]) > 3500       # and the room is used
+
+
+def test_the_question_survives_a_long_file() -> None:
+    system, ask = {"role": "system", "content": "rules " * 500}, {"role": "user", "content": "please fix the bug in main.py"}
+    call = {"role": "assistant", "content": '{"action":"read_file"}'}
+    page = {"role": "user", "content": "<tool_response>\nSTART " + "4821,9 " * 3000 + "END\n</tool_response>"}
+    for before in ([], [_msg("user", 40, "old"), _msg("assistant", 40, "o")]):
+        for config in (_config(), {**_config(), "geniex": {"context": 2048}}):
+            sent = geniex.shape(config, {"model": "m", "messages": [system, *before, ask, call, page]})["messages"]
+            assert sent[0] == system and ask in sent and "START" in sent[-1]["content"] and "END" in sent[-1]["content"]
+    # Half the window cannot hold this one, so the refusal is reported.
+    assert geniex.smaller(_config(), [{**system, "content": "rules " * 1500}, ask, call, page]) is None
+    assert geniex.smaller(_config(), [system, ask]) is None      # it was not too long
+    assert geniex._ends("word " * 50, -5) == "[...]"
+
+
+def test_a_dense_file_comes_as_a_page_that_fits() -> None:
+    config = {"geniex": {"think": True}, "context_window_tokens": 3696, "tool_output_limit": 12000}
+    ask = [{"role": "system", "content": "rules " * 500}, {"role": "user", "content": "q"}]
+    limit = agent._step_tool_output_limit(config, ask)
+    assert agent._dense_output_limit(config, ask, "plain words here. " * 200, limit) == limit
+    rows = "4821,337.2050\n" * 2000
+    dense = agent._dense_output_limit(config, ask, rows, limit)
+    assert dense < limit and geniex.count(rows[:dense]) + geniex.used(ask) <= 3696
+    assert agent._dense_output_limit({**config, "geniex": None}, ask, rows, limit) == limit
 
 
 def test_a_refused_request_is_sent_once_more_smaller() -> None:

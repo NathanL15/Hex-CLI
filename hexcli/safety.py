@@ -30,8 +30,10 @@ _DESTRUCTIVE: list[re.Pattern[str]] = [re.compile(p, re.IGNORECASE) for p in [
     r"\bformat-(?!list\b|table\b|wide\b|custom\b|hex\b)\w+",
     r"^\s*format\s+[a-z]:",
     r"git\s+reset\s+--hard\b",
-    r"git\s+push\b[^|;&]*\s(-f\b|--force\b)",
-    r"git\s+branch\b[^|;&]*\s(?-i:-D\b)",
+    r"git\s+push\b[^|;&]*[\s'\"](-[a-z]*f[a-z]*\b|--force\b|\+\w)",
+    # `branch -D x`, `-Dr`, and -d with -f in any spelling
+    r"git\s+branch\b[^|;&]*[\s'\"](?-i:-[a-zA-Z]*D)",
+    r"git\s+branch\b(?=[^|;&]*\s(?:-[a-z]*d[a-z]*|--delete)\b)(?=[^|;&]*\s(?:-[a-z]*f[a-z]*|--force)\b)",
     r"git\s+clean\s+-[a-z]*f",     # git clean -f / -df / -xf
     r"\breg\s+delete\b",
     r"\bclear-recyclebin\b",

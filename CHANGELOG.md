@@ -20,8 +20,9 @@ the Hexagon NPU, not single-run anecdotes.
   the step runs again without it.
 - A file of numbers or IDs is counted at its real size before it goes to the
   model. The older count assumed four characters a token, which put such a file
-  at about a quarter of its size. A request the server still refuses is sent
-  once more in half the window.
+  at about a quarter of its size. Such a file is read in shorter pages, and
+  the question always stays in the request. A request the server still refuses
+  is sent once more in half the window.
 
 ### New
 
@@ -39,7 +40,8 @@ the Hexagon NPU, not single-run anecdotes.
 - Deleting through an object asks first. `Get-ChildItem | % Delete` was classed
   as safe, and `(Get-Item x).Delete()` and `[IO.File]::Delete('x')` ran without
   a question.
-- `git push origin main --force` and `git branch -D x` ask first.
+- A forced `git push` or `git branch` delete asks first in every spelling, such
+  as `git push origin main --force` and `git branch -D x`.
 - Listing hidden files, `git.exe`, `python.exe`, a file whose name contains a
   verb (`"casa del mar.txt"`) and a project's `config\system.ini` no longer ask
   for confirmation.

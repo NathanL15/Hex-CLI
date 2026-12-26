@@ -42,10 +42,10 @@ _NO_WINDOW = 0x08000000
 
 # ── the request ──────────────────────────────────────────────────────────
 
-_PIECE = re.compile(r"[^\W\d_]+|\d|\n+|[^\S\n]+|[^\w\s]+|_")
+_PIECE = re.compile(r"[A-Z]?[a-z]+|[A-Z]+|[^\W\d_a-zA-Z]+|\d|\n+|[^\S\n]+|[^\w\s]+|_")
 
 
-def _count(text: str) -> int:
+def count(text: str) -> int:
     """About how many tokens the model reads `text` as. Four characters a
     token holds for prose only: every digit is a token of its own, so rows of
     numbers came out at a quarter of their size and overflowed the window."""
@@ -54,37 +54,58 @@ def _count(text: str) -> int:
         t = m.group()
         size = len(t)
         if t[0].isdigit() or t[0] == "\n":
-            n += 1
+            n += 1 + (size - 1) // 16
         elif t.isspace():
-            n += size > 1          # one space belongs to the word after it
+            n += (size > 1) + size // 16          # one space belongs to the word after it
         elif not t.isascii():
-            n += max(1, len(t.encode("utf-8")) // 3)
+            n += len(t.encode("utf-8")) // (3 if t[0].isalpha() else 2)
         elif t[0].isalpha():
-            n += 1 + (size - 1) // (7 if size <= 20 else 3)
+            n += 1 + (size - 1) // 7
         else:
             n += (size + 2) // 3
     return n
 
 
 def _tokens(message: dict[str, str]) -> int:
-    return _count(message["content"]) + 8
+    return count(message["content"]) + 8
+
+
+def used(messages: list[dict[str, str]]) -> int:
+    return sum(map(_tokens, messages))
+
+
+def _question(messages: list[dict[str, str]]) -> int:
+    """Where the request being worked on is: the last user message that is not a tool's result."""
+    return max((i for i, m in enumerate(messages) if m["role"] == "user"
+                and not m["content"].strip().startswith("<tool_response>")), default=0)
 
 
 def _ends(text: str, budget: int) -> str:
     """The start and the end of a text, cut to about `budget` tokens."""
+    if count(text) <= budget:
+        return text
     half = len(text) // 2
-    while half and _count(cut := f"{text[:half]}\n[...]\n{text[len(text) - half:]}") > budget:
-        half = min(half - 1, half * budget // _count(cut))
-    return cut if half > 0 else "[...]"
+    while half > 0:
+        cut = f"{text[:half]}\n[...]\n{text[len(text) - half:]}"
+        size = count(cut)
+        if size <= budget:
+            return cut
+        half = min(half - 1, half * max(0, budget) // size)
+    return "[...]"
 
 
-def smaller(config: dict[str, Any]) -> dict[str, Any] | None:
-    """The config for one more try after the server refused a request as too
-    long: the count above is an estimate. None when this was that try."""
+def smaller(config: dict[str, Any], messages: list[dict[str, str]]) -> dict[str, Any] | None:
+    """The config for one more try after the server refused a request, when it
+    may have been too long: `count` is an estimate. None when this was that
+    try, or when the system prompt leaves no room in half the window."""
     g = config.get("geniex")
-    if not g or g.get("refused"):
+    if not g or g.get("refused") or not messages:
         return None
-    return {**config, "geniex": {**g, "refused": True, "context": int(g.get("context") or CONTEXT) // 2}}
+    half = int(g.get("context") or CONTEXT) // 2
+    system = used([m for m in messages if m["role"] == "system"])
+    if used(messages) <= half - OUTPUT_RESERVE or system > half - 2 * OUTPUT_RESERVE:
+        return None
+    return {**config, "geniex": {**g, "refused": True, "context": half}}
 
 
 def _with_json_hint(messages: list[dict[str, str]]) -> list[dict[str, str]]:
@@ -96,26 +117,30 @@ def _with_json_hint(messages: list[dict[str, str]]) -> list[dict[str, str]]:
 
 def _fit(messages: list[dict[str, str]], budget: int) -> list[dict[str, str]]:
     """Drop the oldest messages past the budget. The system message, the
-    first request when it fits, and the last message always stay."""
-    if sum(map(_tokens, messages)) <= budget:
+    request being worked on and the last message always stay, the last one cut
+    to the room there is. The first request stays when it fits."""
+    if used(messages) <= budget:
         return messages
-    system = next((m for m in messages if m["role"] == "system"), None)
-    rest = [m for m in messages if m is not system]
-    head = [system] if system else []
-    budget -= sum(map(_tokens, head))
-    if len(rest) > 1 and rest[0]["role"] == "user" and _tokens(rest[0]) + _tokens(rest[-1]) <= budget:
-        first = rest.pop(0)
-        head.append(first)
-        budget -= _tokens(first)
-    kept: list[dict[str, str]] = []
-    for m in reversed(rest):
-        if kept and _tokens(m) > budget:
-            break
-        if _tokens(m) > budget:                 # alone larger than the room: its start and its end
-            m = {**m, "content": _ends(m["content"], max(0, budget - 8))}
-        budget -= _tokens(m)
-        kept.append(m)
-    return head + kept[::-1]
+    last, question = len(messages) - 1, _question(messages)
+    keep = {i: m for i, m in enumerate(messages) if m["role"] == "system" and i != last}
+    budget -= used(list(keep.values()))
+    if question not in keep and question != last:
+        m = messages[question]
+        keep[question] = {**m, "content": _ends(m["content"], budget // 2 - 8)}
+        budget -= _tokens(keep[question])
+    keep[last] = {**messages[last], "content": _ends(messages[last]["content"], budget - 8)}
+    budget -= _tokens(keep[last])
+    first = next((i for i, m in enumerate(messages) if m["role"] == "user"), last)
+    if first not in keep and _tokens(messages[first]) <= budget:
+        keep[first] = messages[first]
+        budget -= _tokens(messages[first])
+    for i in range(last - 1, -1, -1):
+        if i not in keep:
+            if _tokens(messages[i]) > budget:
+                break
+            keep[i] = messages[i]
+            budget -= _tokens(messages[i])
+    return [keep[i] for i in sorted(keep)]
 
 
 _THOUGHTS: dict[str, str] = {}      # a reply of this turn -> the thinking in front of it
@@ -133,8 +158,7 @@ def _with_thoughts(messages: list[dict[str, str]]) -> list[dict[str, str]]:
     """This turn's replies with their thinking in front, as the model's own
     template keeps them until the next question. The request then extends the
     one before it, and the server reads only what is new."""
-    start = max((i for i, m in enumerate(messages) if m["role"] == "user"
-                 and not m["content"].strip().startswith("<tool_response>")), default=0)
+    start = _question(messages)
     return [{**m, "content": f"<think>\n{_THOUGHTS[m['content'].strip()]}\n</think>\n\n{m['content'].strip()}"}
             if i > start and m["role"] == "assistant" and m["content"].strip() in _THOUGHTS else m
             for i, m in enumerate(messages)]
@@ -149,10 +173,10 @@ def shape(config: dict[str, Any], payload: dict[str, Any]) -> dict[str, Any]:
     think = bool((config.get("geniex") or {}).get("think"))
     if think:
         kept = _with_thoughts(messages)
-        if sum(map(_tokens, kept)) + THINK_ROOM + 16 <= context:
+        if used(kept) + THINK_ROOM + 16 <= context:
             messages = kept
     messages = _fit(messages, context - OUTPUT_RESERVE)
-    room = max(1, context - sum(map(_tokens, messages)) - 16)
+    room = max(1, context - used(messages) - 16)
     out = {"model": payload["model"], "messages": messages, "stop": payload.get("stop"),
            "max_tokens": min(int(payload.get("max_tokens") or room), room),
            **SAMPLING}   # max_tokens: more than nctx would reload the model
