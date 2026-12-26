@@ -74,14 +74,6 @@ _LAST_TURN_STOP: str | None = None
 # this is what the console notice and a pipe show instead.
 _LAST_STOP_NOTICE: str = ""
 
-# The stopped turn still got an answer from the model (_last_answer), so there
-# is something to show besides the notice.
-_LAST_TURN_ANSWERED: bool = False
-
-
-def last_turn_answered() -> bool:
-    return _LAST_TURN_ANSWERED
-
 
 def _mark_turn_stopped(how: str, notice: str = "") -> None:
     global _LAST_TURN_STOP, _LAST_STOP_NOTICE
@@ -116,9 +108,8 @@ def clear_turn_stop() -> None:
     """Called by the REPL before each turn. Also forgets what the previous
     turn streamed: a turn that never calls the model (help, small talk)
     must not match the box-skip against stale text."""
-    global _LAST_TURN_STOP, _LAST_STOP_NOTICE, _LAST_TURN_ANSWERED
+    global _LAST_TURN_STOP, _LAST_STOP_NOTICE
     _LAST_TURN_STOP = None
-    _LAST_TURN_ANSWERED = False
     _LAST_STOP_NOTICE = ""
     llm._LAST_STREAMED_TEXT = ""
 
@@ -1246,51 +1237,6 @@ def _close_lost_quote(raw: str, action: dict[str, Any]) -> dict[str, Any]:
     return {**action, "args": {**args, "command": command + '"'}}
 
 
-def _output_failed(output: str) -> bool:
-    return output.lstrip().startswith("Error:") or bool(_FAILED_EXIT_RE.match(output))
-
-
-_LAST_ANSWER_TEXT = (
-    "No steps are left, so no more tools can run. Answer the request now from what the tool output "
-    "above shows. If part of it is not done or not known, say which part. "
-    'Respond with {"action":"finish","message":"<your answer>"} only.')
-
-
-def _last_answer(config: dict[str, Any], messages: list[dict[str, str]], turn: Any, probe: Any, step: int,
-                 *, failed: bool, listings: list[str]) -> str:
-    """One request after a turn has run out, which can only end in an answer.
-    "" when it does not: nothing it asks for is run. 65 of 2,333 recorded runs
-    stopped here with the raw tool output as their result.
-
-    There is no step left to send a wrong answer back, so one the turn's own
-    output disproves is dropped: "it works" after a failure (`failed`), or
-    "not found" about a file a listing shows."""
-    global _LAST_TURN_ANSWERED
-    _LAST_TURN_ANSWERED = False     # a delegate's answer is not this turn's
-    # In the last tool message, not after it: the transport keeps the newest
-    # message whatever else it has to drop.
-    asked = [*messages[:-1], {**messages[-1], "content": f"{messages[-1]['content']}\n\n{_LAST_ANSWER_TEXT}"}]
-    _probe(probe, "on_request", step, 0, [dict(m) for m in asked])
-    start = time.monotonic()
-    try:
-        # Not shown as it arrives: it may still be dropped.
-        raw, count = call_llm({**config, "live_streaming": False}, asked, "autopilot_max_output_tokens",
-                              label="answering", json_format=True)
-    except (Exception, UserCancelled, KeyboardInterrupt):   # the turn is over and has its result; Esc skips this
-        return ""
-    if turn:
-        turn.record_llm(time.monotonic() - start, count)
-    _probe(probe, "on_llm", step, 0, raw, time.monotonic() - start)
-    action = parse_agent_action(raw)
-    message = str(action.get("message") or "").strip()
-    if (action.get("action") != "finish" or not message or action.get("fallback") == "unknown-action"
-            or (action.get("fallback") == "prose" and "{" in message)       # prose may name a tool here
-            or (failed and _behaviour_claim(message)) or _contradicted_not_found(message, listings)):
-        return ""
-    _LAST_TURN_ANSWERED = True
-    return message
-
-
 def _tool_message(config: dict[str, Any], output: str) -> str:
     """With tool_result_tag, the wrapper Qwen's own chat template recognises. Without it the template takes
     each result for a new question and re-renders the reply before it, so no step extends the last one's
@@ -1816,15 +1762,8 @@ def _run_autopilot_turn(
                 cprint(f"\n  ⚠ {notice}", C.BYELLOW)
                 _mark_turn_stopped("loop", notice)
             memory.maybe_index_turn(config, query, tools_used, touched_paths, outcome="error_loop")
-            messages.append({"role": "assistant", "content": strip_thinking(raw)})
-            messages.append({"role": "user", "content": _tool_message(config, trim_tool_output(tool_output, step_limit))})
-            result = _last_answer(config, messages, turn, probe, step + 1, listings=_turn_listings,
-                                  failed=_last_test_failure is not None or _output_failed(tool_output))
-            if result and not _ran_anything and _behaviour_claim(result):
-                ui.cprint("  Nothing was run this turn.", C.DIM)
-            result = result or last_tool_output or "Done."
-            _probe(probe, "on_end", "loop_stop", result)
-            return result
+            _probe(probe, "on_end", "loop_stop", last_tool_output or "Done.")
+            return last_tool_output or "Done."
         messages.append({"role": "assistant", "content": strip_thinking(raw)})
         messages.append({"role": "user", "content": _tool_message(config, trim_tool_output(tool_output, step_limit))})
 
@@ -1835,13 +1774,8 @@ def _run_autopilot_turn(
             tried_to_change=any(t in _MUTATING_TOOLS for t in tools_used))
         cprint(f"\n  ⚠ {notice}", C.BYELLOW)
         _mark_turn_stopped("step_limit", notice)
-    result = _last_answer(config, messages, turn, probe, max_steps, listings=_turn_listings,
-                          failed=_last_test_failure is not None or _output_failed(last_tool_output))
-    if result and not _ran_anything and _behaviour_claim(result):
-        ui.cprint("  Nothing was run this turn.", C.DIM)
-    result = result or last_tool_output or "Done."
-    _probe(probe, "on_end", "step_limit", result)
-    return result
+    _probe(probe, "on_end", "step_limit", last_tool_output or "Done.")
+    return last_tool_output or "Done."
 
 
 # ---------------------------------------------------------------------------
@@ -2394,7 +2328,7 @@ def one_shot_autopilot(config: dict[str, Any], query: str, shell_exe: str) -> in
     tel.record_turn(turn)
     append_session_message(session, "assistant", message)
     sync_session_store(sessions, session)
-    if last_turn_stopped() and not last_turn_answered():
+    if last_turn_stopped():
         if sys.stdout.isatty():
             print()
         else:
@@ -2406,8 +2340,6 @@ def one_shot_autopilot(config: dict[str, Any], query: str, shell_exe: str) -> in
             print()
     elif not sys.stdout.isatty():
         print(message)   # a script or a pipe gets the answer alone
-        if last_turn_stopped():
-            print(last_stop_notice())   # what changed is the harness's word, not the model's
     else:
         render_result("Result", message)
     return 0

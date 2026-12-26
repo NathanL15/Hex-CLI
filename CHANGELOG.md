@@ -14,10 +14,6 @@ otherwise.
   meant. The other 21 have the stray quote further in and stay as they were.
 - PowerShell 7 exits with code 1 and prints nothing when a command is
   unfinished. The result now says what PowerShell could not read.
-- A turn that runs out of steps, or repeats itself three times, ends with an
-  answer. It used to end on a notice with the last tool output kept as its
-  result, in 65 of 2,333 recorded runs. The model now gets one more request in
-  which it can only answer. The notice stays, and a pipe gets both.
 - `network_access: "deny"` covers commands and scripts, not only `fetch_url`.
   Commands that use the network are refused, and other programs start with a
   proxy that goes nowhere. Your own server on localhost still works. A program

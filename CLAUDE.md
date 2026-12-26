@@ -227,8 +227,7 @@ refusal nudge; ambiguous-request questions are the CORRECT outcome, never
 escalated) → tool dispatch with a per-step output budget
 (`_step_tool_output_limit`: room left in the window, floor 1,200 chars;
 `read_file` pages 400 lines with a continuation header) → loop detection
-(3 identical results or 3 failures on one target) → at a loop or the step
-limit, one last request that can only end in an answer (`_last_answer`) → `finally` prewarm the
+(3 identical results or 3 failures on one target) → `finally` prewarm the
 server with the system prompt.
 
 **Wiring traps (each cost a real bug)**:
@@ -455,6 +454,7 @@ Each has a measurement behind it; the evidence lives in `docs/V2_PLAN.md`
 | Ollama as CPU backend | unusable | prefill ~30 tok/s; use upstream llama.cpp Q4_0 if a CPU path is ever needed |
 | Second standby Genie dialog | impossible | err 1007 on 16 GB |
 | Forced / tail-aware / interruptible prewarm | withdrawn | identical first token; the "20 % rebuild excess" was a harness artefact |
+| One last answer-only request when a turn runs out of steps | withdrawn before 3.0.1 | right in 1 of 39 stopped runs against 5 of 42 without it, and it claimed work that was not done |
 | Memory dreaming | off | wrote fabricated hardware facts into memory rules |
 | HTP perf profiles below burst | rejected | ≤ 2 W saved at 25–40 % of speed |
 | Raising HMX timeout to fix the long-context hang | lowers rate only | 1 in ~55, then a 740 s stall |

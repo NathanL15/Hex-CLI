@@ -363,13 +363,11 @@ def test_fuzzy_loop_trips_on_varying_errors_same_target() -> None:
         raise RuntimeError(f"failed differently, attempt {counter[0]}")
 
     stuck = '{"action":"run_command","args":{"command":"pytest tests/"}}'
-    # The fourth reply answers the request for a last answer (3.0.1); asking
-    # for the tool again there must not run it.
-    sa.set_mock_responses([stuck, stuck, stuck, stuck, '{"action":"finish","message":"Never."}'])
+    sa.set_mock_responses([stuck, stuck, stuck, '{"action":"finish","message":"Never."}'])
     with unittest.mock.patch("hexcli.agent.run_command_tool", side_effect=varying_failure):
         with unittest.mock.patch("builtins.input", return_value="n"):
             result = sa.run_autopilot(_CFG, [], "run the tests", _SHELL)
-    assert "Never." not in result, "loop must stop before the 5th fixture is consumed"
+    assert "Never." not in result, "loop must stop before the 4th fixture is consumed"
     assert counter[0] == 3, f"expected exactly 3 attempts before the trip, got {counter[0]}"
 
 
@@ -2085,9 +2083,8 @@ _BLIND_EDIT = ('{"action":"edit_file","args":{"path":"%s",'
 
 def test_a_failed_edit_loop_names_the_file_and_says_nothing_changed() -> None:
     """33 recorded turns ended on "Error: old_string was not found..." with
-    no word on whether the file changed. The notice says both; with no last
-    answer from the model the return value stays the raw tool output, because
-    the history keeps it."""
+    no word on whether the file changed. The notice says both; the return
+    value stays the raw tool output because the history keeps it."""
     import contextlib
     import io
 
@@ -2096,7 +2093,7 @@ def test_a_failed_edit_loop_names_the_file_and_says_nothing_changed() -> None:
         target.write_text("x = 1\n", encoding="utf-8")
         edit = _BLIND_EDIT % target.as_posix()
         sa.clear_turn_stop()
-        sa.set_mock_responses([edit, edit, edit, edit, '{"action":"finish","message":"Never."}'])
+        sa.set_mock_responses([edit, edit, edit, '{"action":"finish","message":"Never."}'])
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.chdir(tmp):
             result = sa.run_autopilot(_CFG, [], "fix calculator.py", _SHELL)
