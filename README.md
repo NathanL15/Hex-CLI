@@ -108,6 +108,7 @@ checkout without the package installed, `python launcher.py` and
 | `/resume <n>` | reopen a past session |
 | `/search <text>` | find past sessions by content |
 | `/diff` | show what the agent changed this turn |
+| `/handoff` | write the session's requests, changes and failures to `.shellai/handoff.md`, for another agent or person to continue |
 | `/undo` | revert the last exchange, including any files it wrote |
 | `/stats` | turns, time, tokens, context usage |
 | `/context` | how full the context is and when it will compact |

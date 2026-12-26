@@ -59,7 +59,7 @@ sa = _AgentProxy()
 REPL_COMMANDS = (
     "/help", "/exit", "/quit", "/clear", "/history", "/resume", "/new",
     "/compact", "/config", "/memory", "/tools", "/undo", "/stats", "/diff",
-    "/doctor", "/cwd", "/search", "/setup", "/context", "/library",
+    "/doctor", "/cwd", "/search", "/setup", "/context", "/library", "/handoff",
 )
 
 
@@ -288,6 +288,21 @@ def _handle_backend_failure(config: dict[str, Any], reason: str) -> None:
             sa.cprint("  Server restarted. Press Up, then Enter to resend.", sa.C.DIM)
         else:
             sa.cprint("  Restart failed. Relaunch Hex CLI.", sa.C.YELLOW)
+
+
+def _write_handoff(session: dict[str, Any], turns: list[dict[str, Any]]) -> None:
+    from hexcli import handoff
+    root = Path.cwd()
+    if not session.get("messages") and not turns:
+        sa.cprint("  Nothing to hand off.", sa.C.DIM)
+        return
+    text = handoff.build(session.get("messages", []), sa._SESSION_UNDO_STACK.get(session.get("id", ""), []), turns, root)
+    try:
+        path = handoff.write(text, root)
+    except OSError as exc:
+        sa.cprint(f"  Could not write the handoff: {exc}", sa.C.YELLOW)
+        return
+    sa.cprint(f"  Handoff written to {path.relative_to(root)}.", sa.C.DIM)
 
 
 def _restore_files(snapshots: dict[str, str | None]) -> None:
@@ -706,6 +721,10 @@ def run_repl(config: dict[str, Any]) -> int:
             continue
 
         # ── library ───────────────────────────────────────────────────────
+        if norm == "/handoff":
+            _write_handoff(current_session, tel.turns)
+            continue
+
         if norm == "/library" or norm.startswith("/library "):
             _handle_library_cmd(query.strip())
             continue
@@ -759,7 +778,7 @@ def run_repl(config: dict[str, Any]) -> int:
             sa.append_session_message(current_session, "user", query)
             sa.append_session_message(current_session, "assistant", message)
             sa.sync_session_store(sessions, current_session)
-            tel.record_turn(turn)
+            tel.record_turn(turn, status="stopped early" if sa.last_turn_stopped() else "completed")
             clog.turn_end(probe.turn, status="completed", message=message)
             _before = current_session.get("messages", [])
             _n_before, _c_before = len(_before), sum(len(m.get("content", "")) for m in _before)

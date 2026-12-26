@@ -6,6 +6,16 @@ the Hexagon NPU, not single-run anecdotes.
 
 ## Unreleased
 
+- `/handoff` writes `.shellai/handoff.md`: the session's requests and answers,
+  every changed file as a diff against its state before the session, and the
+  calls and turns that failed or stopped. No model is asked.
+- `/undo` after a greeting or `/help`-style question no longer restores the
+  files of the turn before it, and a turn cancelled while the model was writing
+  can be undone.
+- A file read in pages no longer loses about 100 characters from the middle of
+  each page.
+- An explanation that says "this works" is no longer sent back with a request
+  to run something.
 - `/library add <file or folder>` saves documents Hex can answer from with no
   network: text, Markdown, code, HTML, Word, PowerPoint, notebooks and, with
   `pypdf`, PDF. A question they cover offers the model `search_library`, which
