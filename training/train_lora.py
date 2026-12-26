@@ -108,8 +108,9 @@ def q4_0(w):
     return (q * d.half().float()).reshape(w.shape)
 
 
-def train_as_q4_0(model) -> int:
-    """Every LoRA layer computes with its merged weight rounded to Q4_0; gradients skip the rounding."""
+def train_as_q4_0(model) -> dict[str, bool]:
+    """Every LoRA layer computes with its merged weight rounded to Q4_0; gradients skip the rounding.
+    Returns a switch: with "whole" on, the layers use the base weight alone, unrounded."""
     import types
 
     import torch
@@ -117,6 +118,8 @@ def train_as_q4_0(model) -> int:
 
     def forward(self, x, *_a, **_k):
         base, name = self.get_base_layer(), self.active_adapters[0]
+        if switch["whole"]:
+            return torch.nn.functional.linear(x, base.weight, base.bias)
         with torch.autocast("cuda", enabled=False):
             full = base.weight.float() + self.scaling[name] * (self.lora_B[name].weight @ self.lora_A[name].weight)
             with torch.no_grad():
@@ -124,12 +127,14 @@ def train_as_q4_0(model) -> int:
             weight = (full + shift).to(x.dtype)
         return torch.nn.functional.linear(x, weight, base.bias)
 
+    switch = {"whole": False}
     layers = [m for m in model.modules() if isinstance(m, Linear)]
     for m in layers:
         if m.get_base_layer().weight.shape[1] % 32:
             raise ValueError("row length is not a multiple of 32")
         m.forward = types.MethodType(forward, m)
-    return len(layers)
+    print("layers trained as Q4_0:", len(layers))
+    return switch
 
 
 def main() -> int:
@@ -145,6 +150,9 @@ def main() -> int:
     ap.add_argument("--max-len", type=int, default=4096)
     ap.add_argument("--seed", type=int, default=1)
     ap.add_argument("--q4", action="store_true", help="train with the weights rounded as the Q4_0 file will be")
+    ap.add_argument("--distill", type=int, default=0, metavar="N",
+                    help="match --base's own token probabilities through the Q4_0 rounding, on every "
+                         "target token and N prompt tokens per example, instead of learning the targets")
     ap.add_argument("--dev", type=float, default=0.04, help="share of task families held back for the dev loss")
     ap.add_argument("--dry-run", action="store_true", help="encode the data, print one example and stop")
     args = ap.parse_args()
@@ -179,8 +187,7 @@ def main() -> int:
     model = get_peft_model(model, LoraConfig(r=args.rank, lora_alpha=args.rank, lora_dropout=0.0,
                                              target_modules=targets, task_type="CAUSAL_LM"))
     model.print_trainable_parameters()
-    if args.q4:
-        print("layers trained as Q4_0:", train_as_q4_0(model))
+    switch = train_as_q4_0(model) if args.q4 or args.distill else {}
     params = [p for p in model.parameters() if p.requires_grad]
     for p in params:
         p.data = p.data.float()
@@ -214,6 +221,36 @@ def main() -> int:
         w = wt[:, None].expand_as(keep)[keep]
         return (flat * w).sum(), w.sum()
 
+    def distill_loss_of(group, data):
+        """Summed KL(whole model || rounded model) and the number of tokens."""
+        ids, mask, keep = pad(group, data)
+        with torch.autocast("cuda", dtype=torch.bfloat16):
+            net = model.get_base_model()
+            with torch.no_grad():
+                switch["whole"] = True
+                want = net.lm_head(net.model(input_ids=ids, attention_mask=mask).last_hidden_state[keep])
+                want = torch.log_softmax(want.float(), -1)
+                switch["whole"] = False
+            got = net.lm_head(net.model(input_ids=ids, attention_mask=mask).last_hidden_state[keep])
+        kl = torch.nn.functional.kl_div(torch.log_softmax(got.float(), -1), want, reduction="sum", log_target=True)
+        return kl, keep.sum()
+
+    def pad(group, data):
+        n = max(len(data[i][0]) for i in group)
+        ids = torch.full((len(group), n), tok.pad_token_id)
+        mask = torch.zeros_like(ids)
+        keep = torch.zeros_like(ids, dtype=torch.bool)
+        for k, i in enumerate(group):
+            x, p, _w = data[i]
+            ids[k, :len(x)] = torch.tensor(x)
+            mask[k, :len(x)] = 1
+            keep[k, p - 1:len(x) - 1] = True            # the positions that predict a target token
+            keep[k, pick.sample(range(p - 1), min(args.distill, p - 1))] = True
+        return ids.cuda(), mask.cuda(), keep.cuda()
+
+    pick = random.Random(args.seed)
+    step_loss = distill_loss_of if args.distill else loss_of
+
     @torch.no_grad()
     def dev_loss():
         if not dev:
@@ -221,7 +258,7 @@ def main() -> int:
         model.eval()
         s = c = 0.0
         for g in batches(dev, args.micro, random.Random(0)):
-            a, b = loss_of(g, dev)
+            a, b = step_loss(g, dev)
             s, c = s + a.item(), c + b.item()
         model.train()
         return round(s / c, 4)
@@ -236,10 +273,10 @@ def main() -> int:
         for group in batches(train, args.batch, rng):
             if step >= total:
                 break
-            tokens = sum(len(train[i][0]) - train[i][1] for i in group)
+            tokens = sum(len(train[i][0]) - train[i][1] + min(args.distill, train[i][1] - 1) for i in group)
             acc = 0.0
             for j in range(0, len(group), args.micro):
-                s, _c = loss_of(group[j:j + args.micro], train)
+                s, _c = step_loss(group[j:j + args.micro], train)
                 (s / tokens).backward()
                 acc += s.item() / tokens
             norm = torch.nn.utils.clip_grad_norm_(params, 1.0).item()
