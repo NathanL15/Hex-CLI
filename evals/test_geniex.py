@@ -177,6 +177,33 @@ def test_the_repl_restarts_geniex() -> None:
         assert repl.restart_backend(_config()) and again.called
 
 
+def test_a_model_file_is_registered_and_replaces_the_old_one() -> None:
+    with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"HEX_GENIEX_DATA": str(Path(d) / "data")}):
+        for name in ("a.gguf", "b.gguf", "b.gguf"):
+            (Path(d) / name).write_bytes(b"GGUF" + name.encode())
+            target = geniex.add_model(Path(d) / name)
+        assert geniex.model_ok() and [p.name for p in target.parent.glob("*.gguf")] == ["b.gguf"]
+        entry = json.loads((target.parent / "geniex.json").read_text(encoding="utf-8"))
+        assert entry["Name"] == geniex.model_name() and entry["ModelFile"]["Q4_0"]["Size"] == 10
+        (Path(d) / "page.gguf").write_bytes(b"<html>")
+        assert geniex.main(["add", str(Path(d) / "page.gguf")]) == 1
+        assert target.exists() and geniex.model_ok()
+
+
+def test_an_installed_geniex_is_used_only_when_new_enough() -> None:
+    with tempfile.TemporaryDirectory() as d, \
+            mock.patch.dict(os.environ, {"LOCALAPPDATA": d, "HEX_GENIEX_EXE": ""}), \
+            mock.patch.object(geniex, "home", lambda: Path(d) / "own"):
+        exe = Path(d) / "GenieX CLI" / "geniex.exe"
+        exe.parent.mkdir()
+        exe.write_bytes(b"")
+        own = Path(d) / "own" / "app" / "geniex.exe"
+        with mock.patch.object(geniex, "version", lambda *_: (0, 3, 18)):
+            assert geniex.find_exe() == own
+        with mock.patch.object(geniex, "version", lambda *_: (0, 14, 0)):
+            assert geniex.find_exe() == exe
+
+
 TESTS = [v for k, v in list(globals().items()) if k.startswith("test_")]
 
 

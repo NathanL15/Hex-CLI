@@ -15,7 +15,9 @@ from __future__ import annotations
 import json
 import os
 import re
+import shutil
 import subprocess
+import sys
 import time
 import urllib.request
 from pathlib import Path
@@ -121,9 +123,17 @@ def selected() -> bool:
 
 
 def find_exe() -> Path:
-    """HEX_GENIEX_EXE, else Hex's own copy under ~/.shellai/geniex."""
+    """HEX_GENIEX_EXE, else Hex's own copy under ~/.shellai/geniex, else an
+    installed GenieX that is new enough. Hex never runs Qualcomm's setup over
+    an installed one: it would replace that version."""
     override = os.environ.get("HEX_GENIEX_EXE", "").strip()
-    return Path(override) if override else home() / "app" / "geniex.exe"
+    if override:
+        return Path(override)
+    own = home() / "app" / "geniex.exe"
+    installed = Path(os.environ.get("LOCALAPPDATA", "")) / "GenieX CLI" / "geniex.exe"
+    if not own.exists() and installed.exists() and version(installed) >= REQUIRED_GENIEX:
+        return installed
+    return own
 
 
 def data_dir() -> Path:
@@ -138,6 +148,35 @@ def model_name() -> str:
 def model_ok(name: str | None = None) -> bool:
     folder = data_dir() / "models" / Path(*(name or model_name()).split("/"))
     return (folder / "geniex.json").exists() and any(folder.glob("*.gguf"))
+
+
+def add_model(gguf: Path, name: str | None = None) -> Path:
+    """Register a Q4_0 GGUF under the name Hex serves. The file is linked
+    when it is on the same drive (2.6 GB), copied otherwise."""
+    with gguf.open("rb") as f:
+        if f.read(4) != b"GGUF":
+            raise ValueError(f"{gguf} is not a GGUF file")
+    name = name or model_name()
+    folder = data_dir() / "models" / Path(*name.split("/"))
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / gguf.name
+    if not (target.exists() and target.samefile(gguf)):
+        part = folder / (gguf.name + ".part")
+        part.unlink(missing_ok=True)
+        try:
+            os.link(gguf, part)
+        except OSError:
+            shutil.copyfile(gguf, part)
+        part.replace(target)
+    for old in folder.glob("*.gguf"):
+        if old != target:
+            old.unlink()
+    none = {"Name": "", "Downloaded": False, "Size": 0}
+    (folder / "geniex.json").write_text(json.dumps({
+        "Name": name, "ModelName": name.split("/")[-1], "ModelType": "llm", "PluginId": "llama_cpp",
+        "ModelFile": {"Q4_0": {"Name": target.name, "Downloaded": True, "Size": target.stat().st_size}},
+        "MMProjFile": none, "TokenizerFile": none, "ExtraFiles": []}), encoding="utf-8")
+    return target
 
 
 def env() -> dict[str, str]:
@@ -213,7 +252,8 @@ def stop() -> None:
         pid = int(_pid_path().read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return
-    subprocess.run(["taskkill", "/F", "/FI", f"PID eq {pid}", "/FI", f"IMAGENAME eq {find_exe().name}"],
+    image = Path(os.environ.get("HEX_GENIEX_EXE", "").strip() or "geniex.exe").name
+    subprocess.run(["taskkill", "/F", "/FI", f"PID eq {pid}", "/FI", f"IMAGENAME eq {image}"],
                    capture_output=True, timeout=15)
     _pid_path().unlink(missing_ok=True)
 
@@ -243,3 +283,19 @@ def restart(config: dict[str, Any]) -> bool:
             return load_model(config)
         time.sleep(1)
     return False
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 2 or argv[0] != "add":
+        print("usage: python -m hexcli.geniex add <model.gguf>")
+        return 2
+    try:
+        print(f"Added {add_model(Path(argv[1]).expanduser().resolve())}")
+    except (OSError, ValueError) as exc:
+        print(f"Not added: {exc}")
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv[1:]))
