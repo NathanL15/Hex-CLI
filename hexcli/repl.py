@@ -785,7 +785,7 @@ def run_repl(config: dict[str, Any]) -> int:
             message = sa.run_autopilot(config, history, query, shell_exe,
                                        session=current_session, turn=turn, probe=probe)
             pending_query = None
-            if sa.last_streamed_matches(message) or sa.last_turn_stopped():
+            if sa.last_streamed_matches(message) or (sa.last_turn_stopped() and not sa.last_turn_answered()):
                 # Streamed already, or the turn ended on a stop notice: the
                 # message is on screen (or is raw tool output kept for the
                 # history), so no answer box.

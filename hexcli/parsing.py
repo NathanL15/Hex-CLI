@@ -189,6 +189,16 @@ def _loads_object(text: str) -> dict[str, Any] | None:
     return None
 
 
+def decodes_as_sent(raw_text: str) -> bool:
+    """The reply's first object is valid JSON with no repair."""
+    text = strip_thinking(raw_text)
+    start = text.find("{")
+    try:
+        return start >= 0 and isinstance(_DECODER.raw_decode(text, start)[0], dict)
+    except json.JSONDecodeError:
+        return False
+
+
 def _decode_failure(text: str) -> tuple[json.JSONDecodeError | None, str]:
     """The error that finally blocks decoding the first object in `text`,
     after the same stray-quote repairs `parse_json_object` makes, together

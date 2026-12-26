@@ -67,7 +67,8 @@ while ($null -ne ($line = [Console]::In.ReadLine())) {
                 [void]$strings.Add(@($s.Extent.StartOffset, $s.Extent.EndOffset))
             }
         }
-        $out = @{ ok = $true; names = @($names); nonliteral = $nonliteral; strings = @($strings) }
+        $why = if ($errors) { [string]$errors[0].Message } else { '' }
+        $out = @{ ok = $true; names = @($names); nonliteral = $nonliteral; strings = @($strings); error = $why }
     } catch {
         $out = @{ ok = $false; names = @(); nonliteral = $false; strings = @() }
     }
@@ -88,6 +89,7 @@ class Facts:
     names: tuple[str, ...] = ()          # canonical command names, aliases resolved
     nonliteral: bool = False             # a command whose name is not a literal
     strings: tuple[tuple[int, int], ...] = field(default=())   # inert string-literal extents
+    error: str = ""                      # why the shell cannot read it; empty when it can
 
 
 UNAVAILABLE = Facts()
@@ -177,7 +179,8 @@ def _ask(cmd: str) -> Facts:
     return Facts(ok=True,
                  names=tuple(str(n) for n in (data.get("names") or [])),
                  nonliteral=bool(data.get("nonliteral")),
-                 strings=strings)
+                 strings=strings,
+                 error=str(data.get("error") or ""))
 
 
 def facts(cmd: str) -> Facts:

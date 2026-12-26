@@ -37,6 +37,7 @@ from hexcli import (
     network,
     parsing,
     prompts,
+    psparse,
     safety,
     sessions,
     statusbar,
@@ -72,6 +73,14 @@ _LAST_TURN_STOP: str | None = None
 # this is what the console notice and a pipe show instead.
 _LAST_STOP_NOTICE: str = ""
 
+# The stopped turn still got an answer from the model (_last_answer), so there
+# is something to show besides the notice.
+_LAST_TURN_ANSWERED: bool = False
+
+
+def last_turn_answered() -> bool:
+    return _LAST_TURN_ANSWERED
+
 
 def _mark_turn_stopped(how: str, notice: str = "") -> None:
     global _LAST_TURN_STOP, _LAST_STOP_NOTICE
@@ -106,8 +115,9 @@ def clear_turn_stop() -> None:
     """Called by the REPL before each turn. Also forgets what the previous
     turn streamed: a turn that never calls the model (help, small talk)
     must not match the box-skip against stale text."""
-    global _LAST_TURN_STOP, _LAST_STOP_NOTICE
+    global _LAST_TURN_STOP, _LAST_STOP_NOTICE, _LAST_TURN_ANSWERED
     _LAST_TURN_STOP = None
+    _LAST_TURN_ANSWERED = False
     _LAST_STOP_NOTICE = ""
     llm._LAST_STREAMED_TEXT = ""
 
@@ -1198,6 +1208,65 @@ def run_autopilot(
         _prewarm_backend(config)
 
 
+# The command's last string: nothing in it but text, or what was left out is not its closing quote.
+_OPEN_LAST_STRING = re.compile(r"(?:^|[\s=:,(])\"[^\"|;<>]*$")
+
+
+def _close_lost_quote(raw: str, action: dict[str, Any]) -> dict[str, Any]:
+    """`{"command":"Rename-Item "a" -NewName "b"}}`: the reply has one quote
+    where the command and the JSON string both end. The decoder gives it to
+    the JSON, and the command went to the shell without its last quote. Of the
+    49 odd-quoted commands the repair left on record this closes 28, all as
+    meant; the others have the stray quote further in. Put it back
+    only when the reply needed repair, and only when that is what makes the
+    command readable."""
+    args = action.get("args")
+    if action.get("tool") != "run_command" or not isinstance(args, dict) or parsing.decodes_as_sent(raw):
+        return action
+    command = str(args.get("command") or "")
+    if not _OPEN_LAST_STRING.search(command) or not psparse.facts(command).error:
+        return action
+    closed = psparse.facts(command + '"')
+    if not closed.ok or closed.error:
+        return action
+    return {**action, "args": {**args, "command": command + '"'}}
+
+
+_LAST_ANSWER_TEXT = (
+    "No steps are left, so no more tools can run. Answer the request now from what the tool output "
+    "above shows. If part of it is not done or not known, say which part. "
+    'Respond with {"action":"finish","message":"<your answer>"} only.')
+
+
+def _last_answer(config: dict[str, Any], messages: list[dict[str, str]], turn: Any, probe: Any, step: int) -> str:
+    """One request after a turn has run out, which can only end in an answer.
+    "" when it does not: nothing it asks for is run. 65 of 2,333 recorded runs
+    stopped here with the raw tool output as their result."""
+    global _LAST_TURN_ANSWERED
+    _LAST_TURN_ANSWERED = False     # a delegate's answer is not this turn's
+    # In the last tool message, not after it: the transport keeps the newest
+    # message whatever else it has to drop.
+    asked = [*messages[:-1], {**messages[-1], "content": f"{messages[-1]['content']}\n\n{_LAST_ANSWER_TEXT}"}]
+    _probe(probe, "on_request", step, 0, [dict(m) for m in asked])
+    start = time.monotonic()
+    try:
+        raw, count = call_llm(config, asked, "autopilot_max_output_tokens", label="answering", json_format=True)
+    except (UserCancelled, KeyboardInterrupt):
+        raise
+    except Exception:  # noqa: BLE001 — the turn has its result already
+        return ""
+    if turn:
+        turn.record_llm(time.monotonic() - start, count)
+    _probe(probe, "on_llm", step, 0, raw, time.monotonic() - start)
+    action = parse_agent_action(raw)
+    message = str(action.get("message") or "").strip()
+    if (action.get("action") != "finish" or not message or action.get("fallback") == "unknown-action"
+            or (action.get("fallback") == "prose" and _looks_like_botched_action(raw))):
+        return ""
+    _LAST_TURN_ANSWERED = True
+    return message
+
+
 def _tool_message(config: dict[str, Any], output: str) -> str:
     """With tool_result_tag, the wrapper Qwen's own chat template recognises. Without it the template takes
     each result for a new question and re-renders the reply before it, so no step extends the last one's
@@ -1398,7 +1467,7 @@ def _run_autopilot_turn(
             if turn:
                 turn.record_llm(llm_latency, eval_count)
             _probe(probe, "on_llm", step, attempt, raw, llm_latency)
-            action = parse_agent_action(raw)
+            action = _close_lost_quote(raw, parse_agent_action(raw))
 
             # Retry-with-feedback on parse failures (V2_PLAN §5.1). The v1
             # condition also required step < 3 and a verbatim tool-name
@@ -1722,8 +1791,14 @@ def _run_autopilot_turn(
                 cprint(f"\n  ⚠ {notice}", C.BYELLOW)
                 _mark_turn_stopped("loop", notice)
             memory.maybe_index_turn(config, query, tools_used, touched_paths, outcome="error_loop")
-            _probe(probe, "on_end", "loop_stop", last_tool_output or "Done.")
-            return last_tool_output or "Done."
+            messages.append({"role": "assistant", "content": strip_thinking(raw)})
+            messages.append({"role": "user", "content": _tool_message(config, trim_tool_output(tool_output, step_limit))})
+            result = _last_answer(config, messages, turn, probe, step + 1)
+            if result and not _ran_anything and _behaviour_claim(result):
+                ui.cprint("  Nothing was run this turn.", C.DIM)
+            result = result or last_tool_output or "Done."
+            _probe(probe, "on_end", "loop_stop", result)
+            return result
         messages.append({"role": "assistant", "content": strip_thinking(raw)})
         messages.append({"role": "user", "content": _tool_message(config, trim_tool_output(tool_output, step_limit))})
 
@@ -1734,8 +1809,12 @@ def _run_autopilot_turn(
             tried_to_change=any(t in _MUTATING_TOOLS for t in tools_used))
         cprint(f"\n  ⚠ {notice}", C.BYELLOW)
         _mark_turn_stopped("step_limit", notice)
-    _probe(probe, "on_end", "step_limit", last_tool_output or "Done.")
-    return last_tool_output or "Done."
+    result = _last_answer(config, messages, turn, probe, max_steps)
+    if result and not _ran_anything and _behaviour_claim(result):
+        ui.cprint("  Nothing was run this turn.", C.DIM)
+    result = result or last_tool_output or "Done."
+    _probe(probe, "on_end", "step_limit", result)
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -2288,7 +2367,7 @@ def one_shot_autopilot(config: dict[str, Any], query: str, shell_exe: str) -> in
     tel.record_turn(turn)
     append_session_message(session, "assistant", message)
     sync_session_store(sessions, session)
-    if last_turn_stopped():
+    if last_turn_stopped() and not last_turn_answered():
         if sys.stdout.isatty():
             print()
         else:
@@ -2300,6 +2379,8 @@ def one_shot_autopilot(config: dict[str, Any], query: str, shell_exe: str) -> in
             print()
     elif not sys.stdout.isatty():
         print(message)   # a script or a pipe gets the answer alone
+        if last_turn_stopped():
+            print(last_stop_notice())   # what changed is the harness's word, not the model's
     else:
         render_result("Result", message)
     return 0

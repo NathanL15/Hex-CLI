@@ -40,7 +40,7 @@ from collections import deque
 from pathlib import Path
 from typing import Any
 
-from hexcli import memory, ui
+from hexcli import memory, psparse, ui
 from hexcli.cancel import CancelMonitor, UserCancelled
 from hexcli.parsing import _RUFF, trim_text, trim_tool_output
 
@@ -294,6 +294,14 @@ def run_command_tool(
     if open_row:
         print()   # the command left its last line unterminated; the exit line gets its own row
     ui.tool_event("run", f"exit {process.returncode}")
+    if process.returncode and not output.strip():
+        # pwsh 7 exits 1 with no text at all on an unfinished command (a
+        # missing quote or brace); the model saw a bare exit code and sent
+        # the same command again.
+        why = psparse.facts(command).error
+        if why:
+            output = f"PowerShell could not read the command: {why}"
+            print(f"{ui.C.DIM}{output}{ui.C.RESET}")
     return trim_tool_output(f"Exit code: {process.returncode}\n{output}".strip(), output_limit)
 
 
