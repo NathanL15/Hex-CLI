@@ -12,7 +12,6 @@ instead, in `shape`. The rules match crates/npurun-server/src/openai.rs.
 """
 from __future__ import annotations
 
-import contextlib
 import functools
 import json
 import os
@@ -229,8 +228,12 @@ def add_model(gguf: Path, name: str | None = None) -> Path:
         "ModelFile": {"Q4_0": {"Name": target.name, "Downloaded": True, "Size": target.stat().st_size}},
         "MMProjFile": none, "TokenizerFile": none, "ExtraFiles": []}), encoding="utf-8")
     if before and before != target.name and Path(before).name == before:
-        with contextlib.suppress(OSError):       # a server may still have it open
-            (folder / before).unlink(missing_ok=True)
+        for _ in range(10):       # a server that was just stopped may still have it open
+            try:
+                (folder / before).unlink(missing_ok=True)
+                break
+            except OSError:
+                time.sleep(0.5)
     return target
 
 
@@ -241,7 +244,10 @@ def env() -> dict[str, str]:
 def version(exe: Path | None = None) -> tuple[int, ...]:
     exe = exe or find_exe()
     try:
-        return _version(str(exe), exe.stat().st_mtime_ns)
+        found = _version(str(exe), exe.stat().st_mtime_ns)
+        if not found:
+            _version.cache_clear()      # it may only have been slow
+        return found
     except OSError:
         return ()
 
@@ -279,7 +285,10 @@ def _older_choices(ours: dict[str, Any]) -> dict[str, Any]:
                   "compact_max_output_tokens", "prompt_stable_prefix", "prompt_split"}
     try:
         old = json.loads(paths.runtime_config_path().read_text(encoding="utf-8-sig"))
-        return {k: v for k, v in old.items() if k in DEFAULT_CONFIG and k not in model_keys}
+        kept = {k: v for k, v in old.items() if k in DEFAULT_CONFIG and k not in model_keys}
+        # The launcher wrote these too; another value is the user's.
+        return kept | {k: old[k] for k in ("max_agent_steps", "tool_output_limit", "use_streaming", "timeout_seconds")
+                       if k in old and old[k] != ours[k]}
     except (OSError, ValueError, AttributeError):
         return {}
 

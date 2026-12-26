@@ -256,7 +256,10 @@ def test_a_reader_that_can_run_code_still_asks() -> None:
                 'echo "$(Remove-Item a.txt)"',
                 "$alias:echo='Remove-Item'; echo a.txt",
                 "Get-ChildItem | % Delete", "Get-ChildItem *.tmp | ForEach-Object -MemberName Delete",
-                "(Get-Item a.txt).Delete()", "[IO.File]::Delete('a.txt')"):
+                "(Get-Item a.txt).Delete()", "[IO.File]::Delete('a.txt')",
+                "Get-ChildItem *.tmp | % -MemberName:Delete", "Get-ChildItem *.tmp | ForEach-Object Del*te",
+                "Get-ChildItem *.tmp | % -Confirm:$false Delete", "Get-ChildItem | % { $m='Delete'; $_.$m() }",
+                "Get-ChildItem | % { $_.Delete.Invoke() }", "git log (gi a).Delete()"):
         assert sf.classify_command(cmd) in ("destructive", "sensitive"), cmd
 
 
@@ -266,7 +269,15 @@ def test_registry_hives_are_sensitive_and_config_files_are_not() -> None:
     assert sf.classify_command(r"type config\system.json") == "safe"
 
 
+def test_a_method_named_in_a_programs_arguments_is_not_a_delete() -> None:
+    for cmd in ('git commit -m "Fix session.delete() on logout"', 'findstr /s ".delete(" *.py',
+                "python -c \"import requests; requests.delete('http://localhost/x')\"",
+                "Get-ChildItem | % Name", "Get-ChildItem | ForEach-Object { $_.Name[0] }", "1..5 | % { $_ % 2 }"):
+        assert sf.classify_command(cmd) in ("safe", "caution"), cmd
+
+
 TESTS = [
+    test_a_method_named_in_a_programs_arguments_is_not_a_delete,
     test_a_reader_with_a_dangerous_word_in_a_name_does_not_ask,
     test_a_reader_that_can_run_code_still_asks,
     test_registry_hives_are_sensitive_and_config_files_are_not,

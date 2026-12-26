@@ -64,7 +64,7 @@ def write_config_keys(path: Path, chosen: dict[str, Any]) -> None:
     existing: dict[str, Any] = {}
     if path.exists():
         try:
-            data = json.loads(path.read_text(encoding="utf-8"))
+            data = json.loads(path.read_text(encoding="utf-8-sig"))
             if isinstance(data, dict):
                 existing = data
         except (json.JSONDecodeError, OSError):

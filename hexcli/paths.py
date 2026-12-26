@@ -74,7 +74,7 @@ def _generated_defaults(path: Path) -> bool:
     or the one a first run wrote (Ollama until 2.24.1, npurun since)."""
     try:
         cfg = json.loads(path.read_text(encoding="utf-8-sig"))
-        if not {"backend", "model", "openai_compatible"} & set(cfg):
+        if not {"backend", "model", "openai_compatible"} & cfg.keys():
             return True
         base = str((cfg.get("openai_compatible") or {}).get("base_url") or "")
         chosen = (cfg.get("backend"), cfg.get("model"))

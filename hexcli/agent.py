@@ -557,6 +557,7 @@ run_cancellable = cancel.run_cancellable
 deep_merge = hexconfig.deep_merge
 ensure_default_config = hexconfig.ensure_default_config
 load_config = hexconfig.load_config
+setup_path = hexconfig.setup_path
 
 
 # ---------------------------------------------------------------------------
@@ -2363,7 +2364,7 @@ def main() -> int:
     config = load_config(config_path)
     config = deep_merge(config, config_overrides)
     # /setup needs to know which file the user-level config came from.
-    config["_config_path"] = str(config_path)
+    config["_config_path"] = str(setup_path(config_path))
 
     # Advisory process lock — warns if another shellai instance is already running.
     lock_warning = lockfile.acquire(Path.cwd() / ".shellai")

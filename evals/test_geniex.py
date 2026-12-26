@@ -94,6 +94,7 @@ def test_the_draft_head_is_used_when_the_config_names_it() -> None:
 
 class _Stub(BaseHTTPRequestHandler):
     seen: list[dict] = []
+    drop = False            # hang up in the middle of a streamed reply that thinks
     endless = False         # think without end when asked to think
     prefix = b"data:"       # GenieX leaves out the space npurun sends
 
@@ -113,6 +114,8 @@ class _Stub(BaseHTTPRequestHandler):
             chunks = [{"choices": [{"delta": d, "finish_reason": None}]} for d in deltas]
             chunks.append({"choices": [{"delta": {}, "finish_reason": "length" if loops else "stop"}]})
             data = b"".join(self.prefix + json.dumps(c).encode() + b"\n\n" for c in chunks) + self.prefix + b"[DONE]\n\n"
+            if self.drop and body.get("enable_think"):
+                data = self.prefix + b'{"choices": [{"delta": {"content": "{\\"action"}}]}\n\n'
             self._raw(data, "text/event-stream")
         else:
             self._send({"choices": [{"message": {"content": "hello"}, "finish_reason": "stop"}]})
@@ -174,6 +177,29 @@ def test_endless_thinking_is_stopped_and_answered_without() -> None:
             assert text == "hello" and [b["enable_think"] for b in _Stub.seen] == [True, False]
             assert cfg["geniex"]["think"] is True       # the next step thinks again
     _served(go)
+
+
+def test_a_reply_cut_in_the_middle_is_asked_for_again() -> None:
+    def go(port: int) -> None:
+        cfg = _config(f"http://127.0.0.1:{port}/v1", geniex={"model": "hex/m", "think": True})
+        with mock.patch.object(_Stub, "drop", True):
+            text, _ = llm.call_llm(cfg, [{"role": "user", "content": "q"}], "autopilot_max_output_tokens", json_format=True)
+        assert text == "hello"
+        assert [(b["stream"], b["enable_think"]) for b in _Stub.seen] == [(True, True), (True, False)]
+    _served(go)
+
+
+def test_a_project_that_names_another_server_gets_plain_requests() -> None:
+    from hexcli import config
+    with tempfile.TemporaryDirectory() as tmp, mock.patch.dict(os.environ, {"HEXCLI_HOME": tmp}), \
+            mock.patch.object(config.Path, "cwd", lambda: Path(tmp)):
+        project = Path(tmp) / ".shellai"
+        project.mkdir()
+        (project / "config.json").write_text('{"max_agent_steps": 4}', encoding="utf-8")
+        assert config.load_config(geniex.write_config())["geniex"]["think"] is True
+        (project / "config.json").write_text('{"model": "m", "openai_compatible": {"base_url": "http://127.0.0.1:1234/v1"}}',
+                                             encoding="utf-8")
+        assert "geniex" not in config.load_config(geniex.write_config())
 
 
 def test_config_keeps_what_the_user_set() -> None:

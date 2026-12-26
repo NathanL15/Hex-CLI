@@ -20,9 +20,11 @@ the Hexagon NPU, not single-run anecdotes.
   without it; one such reply filled the window for 3.5 minutes.
 - `~/.shellai/shellai.json` with only the keys you changed applies to the
   launcher's server too; it was read only when it named a backend.
+- With `HEXCLI_HOME` set, chat logs, input history, memory and your own
+  commands live there too. They stayed in `~/.shellai`.
 - Deleting through an object asks first: `Get-ChildItem | % Delete` was
   classed as safe, `(Get-Item x).Delete()` and `[IO.File]::Delete('x')` ran
-  without a question. None of 1,365 recorded commands changes class.
+  without a question. None of 2,293 recorded commands changes class.
 - `/handoff` leaves the session for Claude Code in
   `.shellai/handoff-to-claude.md`: requests and answers, every changed file as
   a diff against its state before the session, other files changed meanwhile,

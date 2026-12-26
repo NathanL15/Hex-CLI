@@ -252,8 +252,8 @@ replaced only if you agree. To add a model you downloaded yourself, join the
 release's two parts first:
 
 ```powershell
-cmd /c copy /b "hex-qwen3.5-4b-r2-q4_0.gguf.1"+"hex-qwen3.5-4b-r2-q4_0.gguf.2" model.gguf
-python -m hexcli.geniex add model.gguf
+cmd /c copy /b "hex-qwen3.5-4b-r2-q4_0.gguf.1"+"hex-qwen3.5-4b-r2-q4_0.gguf.2" hex-qwen3.5-4b-r2-q4_0.gguf
+python -m hexcli.geniex add hex-qwen3.5-4b-r2-q4_0.gguf
 ```
 
 Versions before 3.0 ran Qwen3-4B on

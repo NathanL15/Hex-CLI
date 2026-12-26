@@ -13,6 +13,10 @@ from . import psparse
 
 _FORCE_RECURSE = r"-force\b[^|&\n]*-recurse\b|-recurse\b[^|&\n]*-force\b"
 
+# Not a program whose arguments only mention a method: `git commit -m "Fix session.delete()"`.
+_PLAIN_PROGRAM = (r"^(?!\s*(?:git|findstr|rg|python3?|py|node|npm)\b"
+                  r"(?:\"[^\"$`]*\"|\x27[^\x27]*\x27|[^\"\x27$`;|&()])*$)(?s:.*)")
+
 _DESTRUCTIVE: list[re.Pattern[str]] = [re.compile(p, re.IGNORECASE) for p in [
     r"\bremove-item\b",
     r"(?<![a-z])rm\s",              # rm <args> but not 'strm' etc.
@@ -35,8 +39,9 @@ _DESTRUCTIVE: list[re.Pattern[str]] = [re.compile(p, re.IGNORECASE) for p in [
     # -Force and -Recurse together — almost always Remove-Item level danger
     _FORCE_RECURSE,
     # Deleting through an object: `gi a | % Delete`, `(gi a).Delete()`, `[IO.File]::Delete('a')`
-    r"(?:%|\bforeach-object|\bforeach)\s+(?:-m\w*\s+)?['\"]?delete\b",
-    r"(?:\.|::)\s*['\"]?delete\w*['\"]?\s*\(",
+    # Member names take wildcards and may follow other parameters: `% -Confirm:$false Del*`.
+    r"\|\s*(?:%|foreach-object|foreach)\s+[^|;{]*?(?<=[\s:'\"])(?:delete\b|[^\s|;{]*[*?\[])",
+    _PLAIN_PROGRAM + r"(?:(?:\.|::)\s*['\"]?delete\w*['\"]?\s*(?:\(|\.\s*invoke)|\.\$\w+\s*\()",
     # Invoke-Expression / iex: evaluates arbitrary strings as code
     r"\b(invoke-expression|iex)\b",
 ]]

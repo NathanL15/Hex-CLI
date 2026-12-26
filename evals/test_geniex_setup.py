@@ -1,6 +1,7 @@
 """The downloads and the choice of runtime, against a local web server. No GenieX, no model."""
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import os
@@ -185,19 +186,30 @@ def test_choices_outlive_the_move_to_the_new_model() -> None:
             mock.patch.dict(os.environ, {"HEXCLI_HOME": d, "HEX_RUNTIME": "geniex"}), mock.patch.object(paths, "CHECKOUT_DIR", None):
         home = Path(d)
         (home / "shellai_npurun.json").write_text(
-            '\ufeff{"history_retention_days": 3650, "chat_log_enabled": false, "temperature": 0.7, "prompt_split": true}', encoding="utf-8")
+            '\ufeff{"history_retention_days": 3650, "chat_log_enabled": false, "temperature": 0.7, "prompt_split": true,'
+            ' "max_agent_steps": 30, "tool_output_limit": 12000}', encoding="utf-8")
         got = config.load_config(geniex.write_config())
         assert got["history_retention_days"] == 3650 and got["chat_log_enabled"] is False
-        assert got["temperature"] == 0.1 and got["prompt_split"] is False
+        assert got["temperature"] == 0.1 and got["prompt_split"] is False and got["max_agent_steps"] == 30
         # a short shellai.json holds choices, not a server
         (home / "shellai.json").write_text('{"network_access": "deny", "show_diffs": false}', encoding="utf-8")
         assert paths.default_config_path() == geniex.config_path()
         got = config.load_config(paths.default_config_path())
         assert got["network_access"] == "deny" and got["show_diffs"] is False and got["prompt_shape"] == "lean"
-        # one written whole by a first run counts only where its policy was changed
+        assert config.setup_path(geniex.config_path()) == home / "shellai.json"      # /setup changes the file that wins
+        # one written whole by a first run was never read: it can only tighten
         (home / "shellai.json").write_text(json.dumps({**config.DEFAULT_CONFIG, "network_access": "deny", "show_diffs": False}), encoding="utf-8")
         got = config.load_config(paths.default_config_path())
         assert got["network_access"] == "deny" and got["show_diffs"] is True and got["prompt_shape"] == "lean"
+        assert config.setup_path(geniex.config_path()) == geniex.config_path()
+        (home / "shellai.json").write_text(json.dumps({**config.DEFAULT_CONFIG, "network_access": "allow"}), encoding="utf-8")
+        assert config.load_config(paths.default_config_path())["network_access"] == "ask"
+        (home / "shellai.json").write_text("[]", encoding="utf-8")
+        assert config.load_config(geniex.config_path())["network_access"] == "ask"
+        # the same folder by another name
+        (home / "shellai.json").write_text('{"network_access": "deny"}', encoding="utf-8")
+        with mock.patch.dict(os.environ, {"HEXCLI_HOME": os.path.relpath(d, Path.home())}), contextlib.chdir(Path.home()):
+            assert config.load_config(geniex.config_path().resolve())["network_access"] == "deny"
         # another backend is another backend
         (home / "shellai.json").write_text('{"backend": "ollama", "model": "x", "network_access": "deny"}', encoding="utf-8")
         assert paths.default_config_path().name == "shellai.json"

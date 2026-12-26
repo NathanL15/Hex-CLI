@@ -6,6 +6,7 @@ model comes from Hex's release, in two parts because GitHub caps a file at 2 GB.
 """
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import http.client
 import msvcrt
@@ -58,7 +59,8 @@ def download(urls: tuple[str, ...], dest: Path, size: int, sha256: str, label: s
             _fetch(urls, dest, size, sha256, label)
         finally:
             f.close()                # closing releases the lock
-            lock.unlink(missing_ok=True)
+            with contextlib.suppress(OSError):
+                lock.unlink(missing_ok=True)
 
 
 def _length(url: str) -> int:

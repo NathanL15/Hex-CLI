@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import statistics as st
 import sys
 from collections import Counter, defaultdict
@@ -24,7 +25,7 @@ from pathlib import Path
 if hasattr(sys.stdout, "reconfigure"):
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
-DEFAULT_DIR = Path.home() / ".shellai" / "chatlog"
+DEFAULT_DIR = Path(os.environ.get("HEXCLI_HOME") or Path.home() / ".shellai") / "chatlog"
 
 
 def load(log_dir: Path) -> dict[str, list[dict]]:

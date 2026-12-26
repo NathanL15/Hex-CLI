@@ -354,6 +354,7 @@ def _openai_stream_chat(
     global LAST_FINISH_REASON
     parts: list[str] = []
     thinking: list[str] = []
+    thinks = bool((config.get("geniex") or {}).get("think"))
     endless = False
     dropped: BaseException | None = None
     tok = 0
@@ -376,6 +377,8 @@ def _openai_stream_chat(
                     if raw is None:
                         # Only now: closing the stream ourselves can raise in the reader too.
                         dropped = err_box.get("value")
+                        if config.get("geniex") and dropped is None and not LAST_FINISH_REASON:
+                            dropped = ConnectionResetError("the reply ended in the middle")
                         break
                     line = raw.strip()
                     if not line:
@@ -397,7 +400,7 @@ def _openai_stream_chat(
                     LAST_FINISH_REASON = str(choices[0].get("finish_reason") or LAST_FINISH_REASON)
                     if thought := (choices[0].get("delta") or {}).get("reasoning_content"):
                         thinking.append(thought)
-                        if config.get("geniex") and not parts and len(thinking) > geniex.THINK_ROOM:
+                        if thinks and not parts and len(thinking) > geniex.THINK_ROOM:
                             endless = True
                             break
                     delta = (choices[0].get("delta") or {}).get("content", "")
@@ -416,6 +419,9 @@ def _openai_stream_chat(
             if isinstance(dropped, (ConnectionResetError, ConnectionAbortedError)):
                 sys.stderr.write(f"\r{C.YELLOW}  Stream dropped; retrying.{C.RESET}          \n")
                 sys.stderr.flush()
+                if thinks:      # still a stream, so Esc works and nothing can run away
+                    config = {**config, "geniex": {**config["geniex"], "think": False}}
+                    return _openai_stream_chat(config, messages, token_key, label=label, json_format=json_format)
                 return openai_chat(config, messages, token_key, json_format=json_format), 0
             raise dropped
 

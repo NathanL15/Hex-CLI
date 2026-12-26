@@ -127,28 +127,33 @@ def ensure_default_config(path: Path) -> None:
         tmp.replace(path)
 
 
-_POLICY = ("network_access", "workspace_write_scope", "workspace_write_allow")
-
-
-def _user_choices(path: Path) -> dict[str, Any]:
-    """What ~/.shellai/shellai.json adds to a launcher's config. A file that
-    names no backend is all choices. One written whole by a first run is not,
-    so only a changed policy counts there."""
+def _user_file(path: Path) -> dict[str, Any]:
+    """~/.shellai/shellai.json when it goes with the launcher's config at `path`."""
     from . import geniex, paths
     user = paths.user_config_path()
-    if path not in (paths.runtime_config_path(), geniex.config_path()) or not paths._generated_defaults(user):
+    if path.resolve() not in (paths.runtime_config_path().resolve(), geniex.config_path().resolve()) \
+            or not paths._generated_defaults(user):
         return {}
-    data = json.loads(user.read_text(encoding="utf-8-sig"))
-    if "backend" not in data:
-        return data
-    return {k: data[k] for k in _POLICY if k in data and data[k] != DEFAULT_CONFIG[k]}
+    return json.loads(user.read_text(encoding="utf-8-sig"))
+
+
+def setup_path(path: Path) -> Path:
+    """Where /setup saves: the file whose answers win at the next start."""
+    from . import paths
+    data = _user_file(path)
+    return paths.user_config_path() if data and "backend" not in data else path
 
 
 def load_config(path: Path) -> dict[str, Any]:
     ensure_default_config(path)
     with path.open("r", encoding="utf-8-sig") as fh:
         data = json.load(fh)
-    config = deep_merge(deep_merge(DEFAULT_CONFIG, data), _user_choices(path))
+    user = _user_file(path)
+    if "backend" not in user:       # only what the user chose: over the launcher's file
+        config = deep_merge(deep_merge(DEFAULT_CONFIG, data), user)
+    else:                           # written whole by a first run, and not read before 3.0
+        stricter = {"network_access": "deny"} if user.get("network_access") == "deny" else {}
+        config = deep_merge({**DEFAULT_CONFIG, **stricter}, data)
     # Per-project override: .shellai/config.json in cwd deep-merges on top.
     project_cfg = Path.cwd() / ".shellai" / "config.json"
     if project_cfg != path and project_cfg.exists():
@@ -158,6 +163,9 @@ def load_config(path: Path) -> dict[str, Any]:
             config = deep_merge(config, project_data)
         except Exception:
             pass
+    from . import geniex
+    if config.get("geniex") and config["openai_compatible"].get("base_url") != geniex.base_url():
+        config.pop("geniex")        # the project names another server
     return config
 
 
