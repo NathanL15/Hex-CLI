@@ -55,7 +55,7 @@ the Hexagon NPU, not single-run anecdotes.
 - Reading a file whose name contains a verb (`"casa del mar.txt"`) or a
   project's `config\system.ini` no longer asks for confirmation.
 
-## 2.24.2 — unreleased
+## 2.24.2 — 2026-12-26
 
 - Three edits in a row to one file no longer end the turn. The loop guard
   stopped after three results that read the same, and every edit to a file
@@ -68,6 +68,8 @@ the Hexagon NPU, not single-run anecdotes.
   closing quote and colon, is read as meant. The call ran with no arguments
   and failed. The NPU model did this in 2 of about 10,000 runs, the
   unquantized model in 3 of 10 `run_code` calls.
+- A new `shellai.json` names the NPU server. It named Ollama and a model Hex
+  does not install.
 - Removed code nothing called. One command runs every offline suite
   (`python evals/run_offline.py`), and CI runs them on x64 and ARM64 and
   installs the built wheel.
