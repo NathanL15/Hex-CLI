@@ -30,7 +30,22 @@ tag pushes and fails when the tag does not equal `v<__version__>`.
 2.6.1 shipped 24 lines as a patch; under this rule 2.5.1 would have been
 2.6.0.
 
-## The fork binary
+## The model and GenieX
+
+`hexcli/geniex_setup.py` names both downloads: GenieX's setup from
+Qualcomm's release and the model from the Hex release that first shipped it,
+each with its size and SHA-256.
+
+- A new model is a major release. Attach the GGUF to that release in parts
+  under 2 GB (`<file>.1`, `<file>.2`) with `MODEL-LICENSE.txt`, and give the
+  file a new name: an install compares names to know it is out of date.
+- Upload the parts before the release is public, then install from the public
+  files on a clean machine before calling it done.
+- A new GenieX version needs the gate below on the NPU. Bump
+  `geniex.REQUIRED_GENIEX`, the address, the size and the checksum together.
+- Never move or replace a published model file. Older installs point at it.
+
+## The fork binary (the npurun path)
 
 npurun lives in its own repository, [NathanL15/npurun](https://github.com/NathanL15/npurun)
 (branch `hexcli-fork`), with its own tags and releases and the prebuilt
@@ -41,7 +56,7 @@ npurun lives in its own repository, [NathanL15/npurun](https://github.com/Nathan
   to change to use it.
 - Hex pins the build it is written for in `launcher.py`
   (`REQUIRED_NPURUN`). Bump it in the Hex release that needs the new build;
-  `--doctor`, the launcher, `install.ps1` and `hexcli --update` enforce it.
+  `--doctor`, the launcher and `hexcli --update` enforce it.
 - Never bump `REQUIRED_NPURUN` past a fork release that does not exist yet.
 
 ## The gate
@@ -63,7 +78,10 @@ re-measured at 8/10 and 8/10 against recorded 79 % and 75 %, p = 0.57 and
 p = 1.00. The durable fix is to hold the smoke suite to the same standard
 as the gate set: only cases that never miss belong in a pass/fail bar.
 
-When the release changes the binary, `REQUIRED_NPURUN`, the launcher's
+The live suites follow `HEX_RUNTIME`; without it they use the runtime the
+launcher would.
+
+When the release changes the binary, the model, GenieX, `REQUIRED_NPURUN`, the launcher's
 environment, the runtime config keys, compaction, or the prompt — also:
 
 3. `python evals/cases_extended.py --runs 3` (5 when the prompt text changed) on a fresh server, then
@@ -74,7 +92,7 @@ environment, the runtime config keys, compaction, or the prompt — also:
    at 3/3 lost.
 5. `python tools/backend_bench/stall_rate.py --user-tokens 800 --n 20
    --max-tokens 400` on AC power under the launcher's environment: at most
-   one hang in twenty.
+   one hang in twenty. On GenieX, the same count over the server on port 11436.
 
 Steps 4 and 5 exist because 2.4.0 (silent empty replies, a multi-turn
 effect) and 2.6.0 (hangs at 3K context) both passed the extended suite.

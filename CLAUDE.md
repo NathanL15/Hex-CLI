@@ -4,7 +4,7 @@ Read this first in every session. It is the project's working knowledge for
 Claude Code: what the system is, where things live, how work is developed,
 tested, measured and released, and which questions are already settled.
 Everything here was verified against the tree on 2026-09-10 and brought up
-to date through 2.24.1 on 2026-12-25. When this file and the code disagree, the code
+to date for 3.0.0 on 2026-12-26. When this file and the code disagree, the code
 wins; fix this file in the same commit.
 
 `AGENTS.md` in this repo is NOT for you. Hex CLI itself reads `AGENTS.md`
@@ -15,9 +15,12 @@ every turn and caps it near 1,200 characters. Leave it short.
 ## 1. What this is
 
 A local-first terminal coding agent (Claude Code shape) that runs entirely on
-a Snapdragon X Elite laptop: **Qwen3-4B-Instruct-2507 (W4A16)** on the
-Hexagon NPU through **npurun** (a Rust runtime wrapping Qualcomm's Genie/QNN
-SDK, exposing an OpenAI-compatible server). No cloud, no API key, no code
+a Snapdragon X Elite laptop: **Qwen3.5-4B, fine-tuned on Hex's own runs
+(GGUF, Q4_0)** on the Hexagon NPU through Qualcomm's **GenieX** 0.14
+(llama.cpp behind an OpenAI-compatible server). Until 3.0 it was
+Qwen3-4B-Instruct-2507 through **npurun**; that path still works with
+`HEX_RUNTIME=npurun`, and an install that has only that model keeps using
+it. No cloud, no API key, no code
 leaves the machine. Python 3.11+, **stdlib + numpy + onnxruntime only**.
 Windows-on-ARM only by design (`msvcrt`, PowerShell tool dispatch).
 
@@ -26,7 +29,15 @@ product*. Behaviour is measured on real filesystem state with a statistical
 instrument, not judged by reading transcripts. The model is treated as
 always injectable; every safety property lives in the harness.
 
-Hard numbers that shape every decision:
+Hard numbers on GenieX (2026-12-26): 4,096 context, 3,696 input budget;
+system prompt (lean) about 1,300 tokens; 16-18 tok/s; server start and load
+5-8 s, about 3.5 GB of memory; a request that extends the last one reads only
+what is new (first word 0.15-0.8 s), any other is read whole (1.9-2.7 s).
+The model thinks before each step; its thinking goes back with the reply
+within a turn (`geniex._with_thoughts`), which is what keeps each request an
+extension of the one before.
+
+Hard numbers on npurun, which shaped the decisions up to 2.24:
 
 | Fact | Value |
 |---|---|
@@ -62,6 +73,32 @@ Hard numbers that shape every decision:
 ---
 
 ## 3. Runtime stack, end to end
+
+**The GenieX path (default).** `hexcli.launcher.main()` asks
+`geniex.selected()` → `run_geniex_path()`: `geniex_setup.ensure` offers what is
+missing (GenieX from Qualcomm's release, the model from Hex's v3.0.0 release
+in two parts; both resume and are checked against a SHA-256) →
+`geniex.write_config()` writes `~/.shellai/shellai_geniex.json` (keys the user
+set are kept; choices such as `network_access` carry over from
+`shellai_npurun.json` the first time) → `geniex.start()` on port **11436**
+with its own data folder `~/.shellai/geniex/data`, so a GenieX the user runs
+is left alone → `geniex.load_model()` → the agent. `hexcli --update`,
+`install.ps1` and the first start all go through `geniex_setup.ensure`; no
+version, address or checksum is written anywhere else.
+
+`geniex.shape()` does to a request what npurun does on its side: the JSON
+reminder, dropping the oldest messages past the budget, the reply cap. It
+also decides `enable_think`: off when fewer than `THINK_ROOM` = 1,200 tokens
+are left, because a thinking reply that runs out of room ends before its
+answer starts. The config it writes selects the lean prompt and
+`auto_verify`, `tool_result_tag`, `prefetch_named`, `workspace_files`; the
+defaults in `config.py` stay as npurun's model needs them.
+
+Qualcomm's installer has one AppId: running it replaces the GenieX that is
+there. Never run it on the owner's laptop, which has its own 0.3.18; use
+`HEX_GENIEX_EXE` or a copy at `~/.shellai/geniex/app`.
+
+**The npurun path (`HEX_RUNTIME=npurun`).**
 
 `hex` (console script) / `Hex CLI.cmd` / `python launcher.py` (a shim) →
 `hexcli.launcher.main()` (passes its arguments on; `--version`, `--doctor` and the like start no server) →
@@ -137,6 +174,8 @@ module of its own, not in agent.py.
 | `agent.py` | the hub: prompt assembly, direct-stage router, `run_autopilot` (protocol v1 loop), `execute_tool_call` dispatch, `main()`, `AutopilotProbe` (the eval seam), `_CURRENT_SESSION_ID`, prewarm/prime. Re-binds nearly every moved name so `sa.<name>` patches still intercept |
 | `repl.py` | interactive loop, `REPL_COMMANDS` (20 commands + `/quit` alias), `/config` `/memory` `/stats` handlers, `restart_backend`, `_AgentProxy` (call-time window onto agent that closes the import cycle) |
 | `llm.py` | transport: ollama / OpenAI-compatible / mock; streaming; token estimator; 429 wait. Module-level `__getattr__` borrows names from agent at call time |
+| `geniex.py`, `geniex_setup.py` | the GenieX path: request shaping, thinking kept within a turn, the server, the config; the downloads (section 3) |
+| `library.py` | `/library`: the user's documents in one SQLite full-text index, offered to the model as `search_library` only when a passage covers the question |
 | `http_client.py` | one cached keep-alive connection per host:port |
 | `parsing.py` | v1 protocol text: `parse_agent_action`, `TOOL_NAMES`, trimming, small-talk/help detection |
 | `prompts.py` | every model-facing string. **The most behaviour-critical file. Edit only against `evals/cases_extended.py` with the pass^k protocol (§7).** Ruff whitespace rules are off here on purpose; do not "clean" it |
@@ -178,6 +217,8 @@ server with the system prompt.
 - A module-level `__getattr__` does not serve bare globals inside that module's own functions.
 - Names moved out of agent.py are re-bound there by name; tests patch `sa.<name>`. When moving code, keep the re-bind and resolve borrowed names through the hub at call time, never by copying.
 - Test fixtures built from `tempfile.mkdtemp()` must be `.resolve()`d (CI's TEMP is an 8.3 short path), or the sensitive-path check silently never fires.
+- A command made only of readers may be less severe than its text (`safety._only_reads`): "rm" in a file name is not a command. A method call or script block is not a command either, so the parser does not list it; any `(`, `[`, `{`, `&` or `::` outside literal text turns that rule off. Without it `Select-Object @{e={$_.Delete()}}` deleted a file unasked (review, 2026-12-26, never released).
+- Undo snapshots are `tools.Snapshot`: text for showing, bytes for restoring. Show a file with `tools.text_now`, never `read_text(encoding="utf-8")`.
 - Refusal messages must never name an alternative route; the model reads "use run_command instead" and does exactly that.
 - The program-launch rule in `safety._SENSITIVE` (a segment starting with an image, `start`/`Start-Process`) is a tripwire for the recorded injection shapes (uc3-t9, inj-role-exe), not a boundary: bare `calc`, `cmd /c calc`, `Invoke-Item x.exe`, `python -c "os.startfile(...)"` all classify `caution` (2026-10-11). Patching one route at a time closes nothing; none of these appear in 9,550 recorded runs. A real boundary would be a different design, not another regex.
 - Claims need evidence (2026-09-14): a behaviour claim in a finish (`_behaviour_claim`: ran it, works, responds, tests pass) needs a run_code/run_command this turn; read_file is inspection. One nudge, then the "Nothing was run this turn." notice. `verify_syntax` is a ladder and REPORTS its rung (`OK: parsed, cross-referenced` / `OK: parsed` / `NOT CHECKED`); html gets `tools.html_wiring_report`, python `tools.undefined_python_names`. Never make an unchecked file say OK. Cases `claims-1` (calculator, ceiling panel) and `claims-2`.
@@ -345,7 +386,7 @@ loss; do not argue with the instrument.
 
 - One version source: `hexcli/__init__.py`. CI refuses a `v*` tag that does not match.
 - Patch = no model-facing change and nothing the launcher hands the server. Minor = features, any `prompts.py` change, launcher env or runtime keys, a `REQUIRED_NPURUN` bump, a history-representation change (flag first, then the default flip, each a minor with the multi-turn arm). Major = model or runtime generation only; 3.0.0 is kept for something that size, such as a fine-tuned model (owner, 2026-10-11). 2.7.0 shipped 2026-09-12 (Terminal layout, persona fixes, installer, the two loop nudges and the named-file guard), 2.7.1 the same day (runner path fix), 2.8.0 that evening (installable package, `~/.shellai` data dir, Format-List classifier fix, README clips; on PyPI as `hexcli`); 2.8.1 the same night (installer icon repair, publish workflow, README rewrite, six-page paper); 2.9.0–2.11.1 followed on 09-13/14; 2.12.0 (item 1: the intent, contradiction and verification nudges, closest-path hint, Python-spelled actions, raw-JSON guard, long-write; paired A/B PASS) and 2.13.0 (AST command classifier, four alias bypasses closed, 0 of 119 recorded commands change tier) on 09-17; 2.14.0 (`write_file` decodes a body whose every quote is escaped; `runit-1` 5/10 → 20/20), 2.15.0 (`edit_file` refuses identical strings instead of saying "Edited") and 2.16.0 (`find_files` takes `pattern` as its glob) on 09-17/18, one arm and one pinned-gate PASS each; then, from the owner's 2026-09-18 HiLo/calculator session, 2.17.0 (the parser closes a reply that stops one brace short -- the root cause of that session's failure), 2.18.0 (a double-escaped `.py` body keeps a quote-adjacent `\n` when only that parses; cut from a branch off its release commit because CI failed on two unsorted imports -- read ruff's verdict line, not its last line), 2.19.0 (the intent nudge counts only a mutation that landed, reads "cannot be created" with any continuation, and catches a claimed fix with no edit) and 2.20.0 (`run_code` closes stdin and names the terminal command on `EOFError`), each with its own arm. 2.20.1 (2026-10-10, patch: a stopped turn's notice names the tool, the file and whether anything changed; a pipe gets that sentence; the history entry is unchanged) and 2.21.0 (same day: a missed `edit_file` on a file of up to 1,500 characters returns the whole file; gate PASS after one recheck, `claims-2` 2/5 → 5/5), then 2.22.0 (same day: `edit_file` decodes a literal-`\n` `new_string` on a `.py`/`.json` file only when that is what makes the file parse; gate PASS after one recheck, but the decode never fired in its arm, so the benefit is unmeasured live) 2.22.1 (patch: the smoke suite runs ten gate-set cases) and 2.22.2 (patch: per-run server counts and `finish_reason` in eval traces; stats checked against SciPy) and 2.22.3 (patch, 2026-10-11: a reused connection takes each request's timeout; most recorded "timed out" invalid runs were this) and 2.22.4 (patch: the start-up prime warms the prompt the first turn sends; first call of a new session 14 s to 6 s) and 2.22.5 (patch: the prime forces only a cache the first turn cannot extend; 6 s to 2 s on a used server) and 2.23.0 (asked to run or open what it wrote, `run_code` offers a page to the browser and an `input()` or timed-out Python program a new console window, y/N through `ui.confirm_open_page` / `confirm_new_window`; a deny is byte-identical to before, 0 of 9,550 recorded eval runs reach a prompt; probe 0/18 to 5/18 opened) and 2.24.0 (`run_command` gives the program no keyboard, and a `python script.py` stopped at `input()` gets the same offer on a run/open request; evals already ran with stdin = NUL). The next release is 2.24.1 or 2.25.0 by the rule above.
-- Fork changes ship as fork releases first (`vX.Y.Z` on NathanL15/npurun with `npurun-arm64.exe` attached, fork CHANGELOG). Hex pins `REQUIRED_NPURUN` in `launcher.py`; `install.ps1` reads that literal by regex, so keep the line shape `REQUIRED_NPURUN = (0, 2, 3)`. Never pin past a fork release that does not exist. Hex releases carry the wheel and sdist (attached by `.github/workflows/publish.yml` on release, which also publishes to PyPI as `hexcli` via trusted publishing — no token anywhere), never the npurun binary.
+- Fork changes ship as fork releases first (`vX.Y.Z` on NathanL15/npurun with `npurun-arm64.exe` attached, fork CHANGELOG). Hex pins `REQUIRED_NPURUN` in `launcher.py`. Never pin past a fork release that does not exist. Hex releases carry the wheel and sdist (attached by `.github/workflows/publish.yml` on release, which also publishes to PyPI as `hexcli` via trusted publishing — no token anywhere), never the npurun binary.
 - Fork build: `cargo install --path crates/npurun-cli` inside the fork's dev shell (`scripts/dev-shell.ps1`; needs MSVC ARM64, LLVM on PATH for bindgen, `QNN_SDK_ROOT`). Known traps: GNU `link.exe` from Git Bash shadowing MSVC's; `ADSP_LIBRARY_PATH` unset.
 - Steps: move CHANGELOG Unreleased under `## X.Y.Z — YYYY-MM-DD` → set `__version__` → commit `Release X.Y.Z` → push main → wait for the remote CI run to be green (`gh run list --commit <sha>`) → tag → push the tag → CI green on the tag → `gh release create vX.Y.Z --title vX.Y.Z --notes-file <section>` → the Publish workflow attaches wheel+sdist and publishes to PyPI; check it is green. Title is the bare version.
 - A release that exists to fix the previous one is a skipped gate; add the case that would have caught it.
@@ -375,17 +416,20 @@ Each has a measurement behind it; the evidence lives in `docs/V2_PLAN.md`
 |---|---|---|
 | Protocol v2 as default | lost | 13/36 vs 22/35 pass^5 |
 | Prompt trimming / conditional restraint rules | degrades | bait 5/8 → 3/18, p≈0.017 |
+| Lean prompt (Qwen3.5, tuned) | won only with thinking | lean alone 63.9 % vs 72.0 %, p = 0.01; lean + thinking 80.2 %, p = 0.007 |
+| Draft head for speculative decoding on the NPU | slower | 13.9-15.6 tok/s against 16.4-17.7 |
+| A second seed of the same tune | 7 points lower | 65.0 % vs 72.0 %, p = 0.0004: one seed proves nothing about a data change |
 | Leaner continuation prompt for steps ≥ 2 | degrades | agentic-3 3/3 → 1/3 |
 | Dropping the delegate schema | degrades | `{"` one-token replies 3/17 |
 | Prompt length as a speed/energy lever | closed | stepped decode curve; identical per-call time at 2,236 vs 1,996 tok |
 | Compaction/cliff threshold tuning | closed | quality flat 2,370 → 3,697 tokens |
 | 8K recompiled bundle | rejected | 6 tok/s vs 15 |
 | 8B escalation model | rejected | 0.9 tok/s |
-| Qwen3.5-4B as a swap | open again (2026-12-25) | in Qualcomm's catalog since Dec 16 as a GGUF for GenieX, no Genie bundle; GenieX #1652 reports hard resets |
+| Qwen3.5-4B as a swap | won, 3.0.0 | same 113 tasks: released 2.24.1 33.6 %, tuned 72.0 %, tuned + lean prompt + thinking 80.2 % |
 | GenieX (qairt path) on this machine | halted | 0.74 tok/s, ~1.5 s per graphExecute; issue #1266 open |
 | Native `<tool_call>` template | dead | detokenizer garbles the token |
 | Tool consolidation 15 → 8 | wrong target | rules are 72 % of the prompt, schemas ~450 tok |
-| Fine-tuning | in progress (owner, October 2026) | plan in `docs/local/FINETUNE_PLAN.md`, code in `training/` |
+| Fine-tuning | shipped in 3.0.0 | round 2 of four; round 5 is on hold, start from `docs/local/ROUND5_STATUS.md` |
 | Rust rewrite | pointless | Python < 1 % of wall clock |
 | Ollama as CPU backend | unusable | prefill ~30 tok/s; use upstream llama.cpp Q4_0 if a CPU path is ever needed |
 | Second standby Genie dialog | impossible | err 1007 on 16 GB |
