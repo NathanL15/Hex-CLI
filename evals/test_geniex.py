@@ -153,7 +153,7 @@ def test_config_keeps_what_the_user_set() -> None:
         geniex.config_path().write_text(json.dumps(first), encoding="utf-8")
         again = json.loads(geniex.write_config().read_text(encoding="utf-8"))
         assert again["max_agent_steps"] == 9 and again["context_window_tokens"] == 7792
-        assert again["model"] == geniex.MODEL and again["geniex"] == {"context": 8192, "model": geniex.MODEL}
+        assert again["model"] == geniex.MODEL and again["geniex"] == {"think": True, "context": 8192, "model": geniex.MODEL}
 
 
 def test_is_up_wants_our_model() -> None:

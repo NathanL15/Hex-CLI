@@ -44,14 +44,14 @@ sys.path.insert(0, str(APP_DIR))
 import hexcli.agent as sa  # noqa: E402
 from hexcli import cancel as cancel_mod  # noqa: E402
 from hexcli import llm as llm_mod  # noqa: E402
-from hexcli import memory, paths  # noqa: E402
+from hexcli import geniex, memory, paths  # noqa: E402
 
 # Mirror production main(): point the embedder at the local ONNX model so
 # memory-dependent cases are runnable (they mark themselves INVALID when the
 # model is absent rather than failing the model).
 memory.set_local_model_path(paths.embedding_model_path())
 
-CONFIG_PATH = paths.runtime_config_path()
+CONFIG_PATH = geniex.config_path() if geniex.selected() else paths.runtime_config_path()
 RESULTS_DIR = Path(__file__).resolve().parent / "results"
 
 _TRACE_TEXT_CAP = 2000  # chars kept per raw response / tool output in saved traces

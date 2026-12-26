@@ -240,6 +240,10 @@ def write_config() -> Path:
         "max_agent_steps": 15, "tool_output_limit": 12000, "use_streaming": True, "temperature": 0.1,
         # npurun's prewarm route does not exist here.
         "prewarm_after_turn": False,
+        # What the tuned model scored best with. npurun's model keeps the long
+        # prompt it is specialised to.
+        "prompt_shape": "lean", "auto_verify": True, "tool_result_tag": True, "prefetch_named": True,
+        "workspace_files": True,
     }
     path = config_path()
     try:
@@ -251,7 +255,7 @@ def write_config() -> Path:
     cfg.update({
         "backend": "openai", "model": model_name(),
         "openai_compatible": {"base_url": base_url(), "api_key": "local"},
-        "geniex": {**(cfg.get("geniex") or {}), "model": model_name(), "context": context},
+        "geniex": {"think": True, **(cfg.get("geniex") or {}), "model": model_name(), "context": context},
         "context_window_tokens": context - OUTPUT_RESERVE,
         "prompt_stable_prefix": True, "prompt_split": False,
     })
