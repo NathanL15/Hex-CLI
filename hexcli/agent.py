@@ -1631,8 +1631,10 @@ def _run_autopilot_turn(
             tool_output = execute_tool_call(
                 {**config, "tool_output_limit": step_limit}, action, shell_exe,
                 launch_requested=_launch_requested)
-            dense = _dense_output_limit(config, messages, tool_output, step_limit)
-            if dense < step_limit:
+            for _ in range(3):      # the start of a file can be denser than all of it
+                dense = _dense_output_limit(config, messages, tool_output, step_limit)
+                if dense >= step_limit:
+                    break
                 step_limit = dense
                 if tool_name == "read_file":        # a shorter page, so its header names the lines it shows
                     tool_output = execute_tool_call({**config, "tool_output_limit": dense}, action, shell_exe)

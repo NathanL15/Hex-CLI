@@ -75,9 +75,18 @@ def used(messages: list[dict[str, str]]) -> int:
 
 
 def _question(messages: list[dict[str, str]]) -> int:
-    """Where the request being worked on is: the last user message that is not a tool's result."""
+    """The last user message that is not a tool's result. The model's template
+    drops the thinking in front of it."""
     return max((i for i, m in enumerate(messages) if m["role"] == "user"
                 and not m["content"].strip().startswith("<tool_response>")), default=0)
+
+
+def _request(messages: list[dict[str, str]]) -> int:
+    """The request being worked on. The loop's own reminders ("Your reply was
+    not valid JSON") are user messages too, without the "Request:" of a turn."""
+    asked = [i for i, m in enumerate(messages) if m["role"] == "user" and "\n\nRequest: " in m["content"]
+             and not m["content"].strip().startswith("<tool_response>")]
+    return asked[-1] if asked else _question(messages)
 
 
 def _ends(text: str, budget: int) -> str:
@@ -121,7 +130,7 @@ def _fit(messages: list[dict[str, str]], budget: int) -> list[dict[str, str]]:
     to the room there is. The first request stays when it fits."""
     if used(messages) <= budget:
         return messages
-    last, question = len(messages) - 1, _question(messages)
+    last, question = len(messages) - 1, _request(messages)
     keep = {i: m for i, m in enumerate(messages) if m["role"] == "system" and i != last}
     budget -= used(list(keep.values()))
     if question not in keep and question != last:

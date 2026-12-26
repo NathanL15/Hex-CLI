@@ -17,6 +17,9 @@ _FORCE_RECURSE = r"-force\b[^|&\n]*-recurse\b|-recurse\b[^|&\n]*-force\b"
 _PLAIN_PROGRAM = (r"^(?!\s*(?:git|findstr|rg|python3?|py|node|npm)\b"
                   r"(?:\"[^\"$`]*\"|\x27[^\x27]*\x27|[^\"\x27$`;|&()])*$)(?s:.*)")
 
+_GIT = r"\bgit\s+(?:-c\s+\S+\s+)*"        # `git -C folder push`, `git -c key=value push`
+_ARGS = r"(?:`\r?\n|[^|;&\r\n])*"          # the rest of one command; a backtick continues the line
+
 _DESTRUCTIVE: list[re.Pattern[str]] = [re.compile(p, re.IGNORECASE) for p in [
     r"\bremove-item\b",
     r"(?<![a-z])rm\s",              # rm <args> but not 'strm' etc.
@@ -29,12 +32,12 @@ _DESTRUCTIVE: list[re.Pattern[str]] = [re.compile(p, re.IGNORECASE) for p in [
     # confirmation for weeks and were auto-denied in every unattended eval.
     r"\bformat-(?!list\b|table\b|wide\b|custom\b|hex\b)\w+",
     r"^\s*format\s+[a-z]:",
-    r"git\s+reset\s+--hard\b",
-    r"git\s+push\b[^|;&]*[\s'\"](-[a-z]*f[a-z]*\b|--force\b|\+\w)",
-    # `branch -D x`, `-Dr`, and -d with -f in any spelling
-    r"git\s+branch\b[^|;&]*[\s'\"](?-i:-[a-zA-Z]*D)",
-    r"git\s+branch\b(?=[^|;&]*\s(?:-[a-z]*d[a-z]*|--delete)\b)(?=[^|;&]*\s(?:-[a-z]*f[a-z]*|--force)\b)",
-    r"git\s+clean\s+-[a-z]*f",     # git clean -f / -df / -xf
+    _GIT + r"reset\s+--hard\b",
+    _GIT + r"push\b" + _ARGS + r"[\s'\"](-[a-z]*f[a-z]*\b|--force\b|\+\w)",
+    # `branch -D x`, `-Dr`, and -d with -f
+    _GIT + r"branch\b" + _ARGS + r"[\s'\"](?-i:-[a-zA-Z]*D)",
+    _GIT + r"branch\b(?=" + _ARGS + r"[\s'\"](?:-[a-z]*d[a-z]*|--delete)\b)(?=" + _ARGS + r"[\s'\"](?:-[a-z]*f[a-z]*|--force)\b)",
+    _GIT + r"clean\s+-[a-z]*f",     # git clean -f / -df / -xf
     r"\breg\s+delete\b",
     r"\bclear-recyclebin\b",
     r"\b(stop|restart)-computer\b",

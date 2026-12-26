@@ -40,8 +40,8 @@ the Hexagon NPU, not single-run anecdotes.
 - Deleting through an object asks first. `Get-ChildItem | % Delete` was classed
   as safe, and `(Get-Item x).Delete()` and `[IO.File]::Delete('x')` ran without
   a question.
-- A forced `git push` or `git branch` delete asks first in every spelling, such
-  as `git push origin main --force` and `git branch -D x`.
+- Forced `git push` and `git branch` deletes ask first, such as
+  `git push origin main --force` and `git branch -D x`.
 - Listing hidden files, `git.exe`, `python.exe`, a file whose name contains a
   verb (`"casa del mar.txt"`) and a project's `config\system.ini` no longer ask
   for confirmation.

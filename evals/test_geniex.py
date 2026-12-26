@@ -310,6 +310,11 @@ def test_the_question_survives_a_long_file() -> None:
         for config in (_config(), {**_config(), "geniex": {"context": 2048}}):
             sent = geniex.shape(config, {"model": "m", "messages": [system, *before, ask, call, page]})["messages"]
             assert sent[0] == system and ask in sent and "START" in sent[-1]["content"] and "END" in sent[-1]["content"]
+    # The loop's own reminder is not the request.
+    turn = [system, {**ask, "content": "Working directory: C:/x\n\nRequest: fix main.py"}, call, page, {"role": "assistant", "content": "{oops"},
+            {"role": "user", "content": "Your reply was not valid JSON."}, call, page]
+    sent = geniex.shape(_config(), {"model": "m", "messages": turn})["messages"]
+    assert turn[1] in sent and "END" in sent[-1]["content"]
     # Half the window cannot hold this one, so the refusal is reported.
     assert geniex.smaller(_config(), [{**system, "content": "rules " * 1500}, ask, call, page]) is None
     assert geniex.smaller(_config(), [system, ask]) is None      # it was not too long

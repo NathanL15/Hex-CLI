@@ -262,7 +262,8 @@ def test_a_reader_that_can_run_code_still_asks() -> None:
                 "Get-ChildItem | % { $_.Delete.Invoke() }", "git log (gi a).Delete()",
                 "git push origin main --force", "git push -f", "git branch -D old",
                 "git push -uf origin x", "git push origin +main", 'git push "origin" "--force"', "git branch -Dr o/x",
-                "git branch -d -f x", "git branch --delete --force x"):
+                "git branch -d -f x", "git branch --delete --force x", "git -C repo push --force",
+                "git -c a=b push -f", "git branch -d '-f' x", "git push `\n --force", "git -C repo reset --hard"):
         assert sf.classify_command(cmd) in ("destructive", "sensitive"), cmd
 
 
