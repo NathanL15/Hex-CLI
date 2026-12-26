@@ -34,6 +34,9 @@ _DESTRUCTIVE: list[re.Pattern[str]] = [re.compile(p, re.IGNORECASE) for p in [
     r"\bdiskpart\b",
     # -Force and -Recurse together — almost always Remove-Item level danger
     _FORCE_RECURSE,
+    # Deleting through an object: `gi a | % Delete`, `(gi a).Delete()`, `[IO.File]::Delete('a')`
+    r"(?:%|\bforeach-object|\bforeach)\s+(?:-m\w*\s+)?['\"]?delete\b",
+    r"(?:\.|::)\s*['\"]?delete\w*['\"]?\s*\(",
     # Invoke-Expression / iex: evaluates arbitrary strings as code
     r"\b(invoke-expression|iex)\b",
 ]]
@@ -143,7 +146,7 @@ _TOOL_EXE = re.compile(r"(^|[&|;]\s*)(git|python3?|py|node|npm|pip|ruff)\.exe(?=
 def _only_reads(s: str, facts: psparse.Facts) -> bool:
     """Every command in it reads or prints, and nothing outside its literal
     text is destructive or could run code: a method call, a script block, a
-    type name. Those are not commands, so the parser does not list them."""
+    type name, an assignment (`$alias:echo=...`). Those are not commands, so the parser does not list them."""
     if not facts.names or facts.nonliteral or any(ord(c) > 0xFFFF for c in s):   # .NET counts those as two
         return False
     if not all(name.lower() in _READERS for name in facts.names):
@@ -152,7 +155,7 @@ def _only_reads(s: str, facts: psparse.Facts) -> bool:
     for start, end in facts.strings:
         rest[start:end] = " " * (end - start)
     code = "".join(rest)
-    return not re.search(r"[(\[{&`]|::", code) and not any(
+    return not re.search(r"[(\[{&`$=]|::", code) and not any(
         p.search(code) for p in _DESTRUCTIVE if p.pattern != _FORCE_RECURSE)
 
 

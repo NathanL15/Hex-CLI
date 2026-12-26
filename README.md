@@ -203,9 +203,9 @@ doing so.
 
 ## Configuration
 
-Config is optional. `~\.shellai\shellai_geniex.json` and `.shellai/config.json`
+Config is optional. `~\.shellai\shellai.json` and `.shellai/config.json`
 in a project are merged over the defaults, so you only write the keys you
-change. (`shellai.json` is read instead when it names another backend.) The ones people change:
+change. Name a `backend` in `shellai.json` to use another model server. The ones people change:
 
 | Key | Default | Effect |
 |---|---|---|
@@ -240,10 +240,12 @@ hexcli --update
 This downloads GenieX 0.14.0 from Qualcomm's release and the model from
 Hex's, checks both against a SHA-256, and runs Qualcomm's installer. A
 newer GenieX that is already there is used as it is; an older one is
-replaced only if you agree. To add a model file you downloaded yourself:
+replaced only if you agree. To add a model file you downloaded yourself (join the release's two parts
+first):
 
 ```powershell
-python -m hexcli.geniex add <model.gguf>
+cmd /c copy /b "hex-qwen3.5-4b-r2-q4_0.gguf.1"+"hex-qwen3.5-4b-r2-q4_0.gguf.2" model.gguf
+python -m hexcli.geniex add model.gguf
 ```
 
 Versions before 3.0 ran Qwen3-4B on

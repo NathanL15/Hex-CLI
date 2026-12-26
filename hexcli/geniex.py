@@ -12,6 +12,8 @@ instead, in `shape`. The rules match crates/npurun-server/src/openai.rs.
 """
 from __future__ import annotations
 
+import contextlib
+import functools
 import json
 import os
 import re
@@ -165,14 +167,13 @@ def installed_exe() -> Path:
 
 def find_exe() -> Path:
     """HEX_GENIEX_EXE, else Hex's own copy under ~/.shellai/geniex, else an
-    installed GenieX that is new enough. Hex never runs Qualcomm's setup over
-    an installed one: it would replace that version."""
+    installed GenieX that is new enough."""
     override = os.environ.get("HEX_GENIEX_EXE", "").strip()
     if override:
         return Path(override)
     own = home() / "app" / "geniex.exe"
     installed = installed_exe()
-    if not own.exists() and installed.exists() and version(installed) >= REQUIRED_GENIEX:
+    if version(own) < REQUIRED_GENIEX <= version(installed):
         return installed
     return own
 
@@ -191,8 +192,16 @@ def model_dir(name: str | None = None) -> Path:
 
 
 def model_ok(name: str | None = None) -> bool:
-    folder = model_dir(name)
-    return (folder / "geniex.json").exists() and any(folder.glob("*.gguf"))
+    file = listed_file(name)
+    return bool(file) and (model_dir(name) / file).exists()
+
+
+def listed_file(name: str | None = None) -> str:
+    """The file GenieX serves under the name; '' when there is none."""
+    try:
+        return str(json.loads((model_dir(name) / "geniex.json").read_text(encoding="utf-8"))["ModelFile"]["Q4_0"]["Name"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return ""
 
 
 def add_model(gguf: Path, name: str | None = None) -> Path:
@@ -213,18 +222,15 @@ def add_model(gguf: Path, name: str | None = None) -> Path:
         except OSError:
             shutil.copyfile(gguf, part)
         part.replace(target)
-    listing = folder / "geniex.json"
-    try:
-        before = folder / json.loads(listing.read_text(encoding="utf-8"))["ModelFile"]["Q4_0"]["Name"]
-    except (OSError, ValueError, KeyError, TypeError):
-        before = target
-    if before != target and before.parent == folder:
-        before.unlink(missing_ok=True)
+    before = listed_file(name)
     none = {"Name": "", "Downloaded": False, "Size": 0}
-    listing.write_text(json.dumps({
+    (folder / "geniex.json").write_text(json.dumps({
         "Name": name, "ModelName": name.split("/")[-1], "ModelType": "llm", "PluginId": "llama_cpp",
         "ModelFile": {"Q4_0": {"Name": target.name, "Downloaded": True, "Size": target.stat().st_size}},
         "MMProjFile": none, "TokenizerFile": none, "ExtraFiles": []}), encoding="utf-8")
+    if before and before != target.name and Path(before).name == before:
+        with contextlib.suppress(OSError):       # a server may still have it open
+            (folder / before).unlink(missing_ok=True)
     return target
 
 
@@ -233,8 +239,17 @@ def env() -> dict[str, str]:
 
 
 def version(exe: Path | None = None) -> tuple[int, ...]:
+    exe = exe or find_exe()
     try:
-        out = subprocess.run([str(exe or find_exe()), "version"], capture_output=True, text=True, timeout=15,
+        return _version(str(exe), exe.stat().st_mtime_ns)
+    except OSError:
+        return ()
+
+
+@functools.lru_cache(maxsize=8)
+def _version(exe: str, _mtime: int) -> tuple[int, ...]:
+    try:
+        out = subprocess.run([exe, "version"], capture_output=True, text=True, timeout=15,
                              env=env(), stdin=subprocess.DEVNULL, creationflags=_NO_WINDOW).stdout
     except Exception:
         return ()
@@ -256,16 +271,16 @@ def is_up(timeout: float = 2) -> bool:
     return any(i == model_name() or i.startswith(model_name() + ":") for i in ids)
 
 
-_CARRIED = ("network_access", "workspace_write_scope", "workspace_write_allow", "autopilot_confirm_destructive",
-            "memory_enabled", "show_diffs", "status_bar", "side_padding", "rich_input", "user_highlight")
-
-
-def _older_choices() -> dict[str, Any]:
-    """What the user set for the npurun model that has nothing to do with the model."""
+def _older_choices(ours: dict[str, Any]) -> dict[str, Any]:
+    """What the user set beside the npurun model: every known key that does
+    not belong to the model or its server."""
+    from .config import DEFAULT_CONFIG
+    model_keys = {*ours, "backend", "model", "openai_compatible", "ollama", "context_window_tokens", "conditional_rules",
+                  "compact_max_output_tokens", "prompt_stable_prefix", "prompt_split"}
     try:
-        old = json.loads(paths.runtime_config_path().read_text(encoding="utf-8"))
-        return {k: old[k] for k in _CARRIED if k in old}
-    except (OSError, ValueError, TypeError):
+        old = json.loads(paths.runtime_config_path().read_text(encoding="utf-8-sig"))
+        return {k: v for k, v in old.items() if k in DEFAULT_CONFIG and k not in model_keys}
+    except (OSError, ValueError, AttributeError):
         return {}
 
 
@@ -283,11 +298,12 @@ def write_config() -> Path:
     }
     path = config_path()
     try:
-        old = json.loads(path.read_text(encoding="utf-8"))
+        old = json.loads(path.read_text(encoding="utf-8-sig"))
         cfg.update(old if isinstance(old, dict) else {})
     except OSError:
-        cfg.update(_older_choices())
+        cfg.update(_older_choices(cfg))
     except ValueError:
+        cfg.update(_older_choices(cfg))
         path.replace(path.with_name(path.name + ".bak"))
         print(f"  {path.name} was not valid JSON and was moved to {path.name}.bak.")
     context = int((cfg.get("geniex") or {}).get("context") or CONTEXT)
@@ -361,6 +377,7 @@ def main(argv: list[str]) -> int:
         return 2
     try:
         print(f"Added {add_model(Path(argv[1]).expanduser().resolve())}")
+        write_config()
     except (OSError, ValueError) as exc:
         print(f"Not added: {exc}")
         return 1

@@ -17,6 +17,11 @@ the Hexagon NPU, not single-run anecdotes.
   setting.
   Within a turn the thinking goes back with the reply it led to, as the
   model's template expects, so each step reads only what is new.
+- `~/.shellai/shellai.json` with only the keys you changed applies to the
+  launcher's server too; it was read only when it named a backend.
+- Deleting through an object asks first: `Get-ChildItem | % Delete` was
+  classed as safe, `(Get-Item x).Delete()` and `[IO.File]::Delete('x')` ran
+  without a question. None of 1,365 recorded commands changes class.
 - `/handoff` leaves the session for Claude Code in
   `.shellai/handoff-to-claude.md`: requests and answers, every changed file as
   a diff against its state before the session, other files changed meanwhile,

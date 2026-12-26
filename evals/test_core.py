@@ -1205,8 +1205,7 @@ def test_distribution_module_imports() -> None:
 
 
 def test_first_run_check_does_not_crash(capsys: Any = None) -> None:
-    with tempfile.TemporaryDirectory() as tmp:
-        dist.first_run_check(Path(tmp))
+    dist.first_run_check()
 
 
 def test_history_path_patch_is_not_vacuous() -> None:

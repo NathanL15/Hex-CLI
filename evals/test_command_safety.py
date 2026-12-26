@@ -253,7 +253,10 @@ def test_a_reader_that_can_run_code_still_asks() -> None:
                 "echo ([Diagnostics.Process]::Start('cmd','/c rd /s /q C:\\data'))",
                 "Get-ChildItem -Recurse -Force | Select-Object @{n='x';e={$_.'Delete'()}}",
                 'echo "$x\'" (gi a.txt).Delete() "\'" \'rm x\'',
-                'echo "$(Remove-Item a.txt)"'):
+                'echo "$(Remove-Item a.txt)"',
+                "$alias:echo='Remove-Item'; echo a.txt",
+                "Get-ChildItem | % Delete", "Get-ChildItem *.tmp | ForEach-Object -MemberName Delete",
+                "(Get-Item a.txt).Delete()", "[IO.File]::Delete('a.txt')"):
         assert sf.classify_command(cmd) in ("destructive", "sensitive"), cmd
 
 

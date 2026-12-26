@@ -9,6 +9,7 @@ import json
 import os
 import shutil
 import subprocess
+import time
 import urllib.request
 from pathlib import Path
 from typing import Any
@@ -117,8 +118,8 @@ def update(install_dir: Path | None = None) -> int:
     if os.environ.get("HEX_RUNTIME", "").strip().lower() != "npurun":
         done = geniex_setup.ensure(geniex_setup.ask_on_console)
         if done:
-            _print("GenieX and the model are current.")
-        if geniex.selected():
+            _print("GenieX and the model are ready.")
+        if done or geniex.selected():
             return 0 if done else 1
     return _update_npurun()
 
@@ -174,7 +175,7 @@ def _update_npurun() -> int:
 
 def uninstall(install_dir: Path | None = None) -> int:
     """Remove the Start Menu shortcut and optionally purge user data."""
-    from . import paths
+    from . import geniex, paths
     print("\n  Hex CLI uninstall\n")
 
     # 1. Remove Start Menu shortcut.
@@ -204,18 +205,23 @@ def uninstall(install_dir: Path | None = None) -> int:
     if shellai_dir.exists():
         try:
             answer = input(
-                f"\n  Remove {shellai_dir} with its sessions and memory? [y/N] "
+                f"\n  Remove {shellai_dir} with the model, sessions and memory? [y/N] "
             ).strip().lower()
         except (EOFError, KeyboardInterrupt):
             answer = "n"
         if answer in ("y", "yes"):
             try:
+                geniex.stop()            # it keeps the model file open
+                time.sleep(1)
                 shutil.rmtree(shellai_dir)
                 _print(f"Removed: {shellai_dir}")
             except OSError as exc:
                 _print(f"Could not remove {shellai_dir}: {exc}")
         else:
             _print(f"{shellai_dir} kept.")
+
+    if geniex.installed_exe().exists():
+        _print("GenieX was kept. Remove it under Settings, Apps if nothing else uses it.")
 
     # 3. The code itself.
     checkout = install_dir or paths.CHECKOUT_DIR
@@ -226,7 +232,7 @@ def uninstall(install_dir: Path | None = None) -> int:
     return 0
 
 
-def first_run_check(install_dir: Path | None = None) -> None:
+def first_run_check() -> None:
     """Print first-run setup hints when critical dependencies are missing.
 
     Runs once per process on every `hexcli` invocation, but prints nothing

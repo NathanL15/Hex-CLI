@@ -70,13 +70,15 @@ def runtime_config_path() -> Path:
 
 
 def _generated_defaults(path: Path) -> bool:
-    """True when nobody chose the backend in this config file: it still
-    names the one a first run wrote (Ollama until 2.24.1, npurun since)."""
+    """True when nobody chose the backend in this config file: it names none,
+    or the one a first run wrote (Ollama until 2.24.1, npurun since)."""
     try:
-        cfg = json.loads(path.read_text(encoding="utf-8"))
+        cfg = json.loads(path.read_text(encoding="utf-8-sig"))
+        if not {"backend", "model", "openai_compatible"} & set(cfg):
+            return True
         base = str((cfg.get("openai_compatible") or {}).get("base_url") or "")
         chosen = (cfg.get("backend"), cfg.get("model"))
-    except (OSError, ValueError, AttributeError):
+    except (OSError, ValueError, AttributeError, TypeError):
         return False
     return (chosen == ("ollama", "qwen2.5-coder:7b")
             or (chosen == ("openai", "qwen3-4b") and base == "http://127.0.0.1:11435/v1"))

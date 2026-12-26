@@ -49,7 +49,6 @@ function Write-Ok    { param([string]$Msg) Write-Host "  + $Msg" -ForegroundColo
 function Write-Warn  { param([string]$Msg) Write-Host "  ! $Msg" -ForegroundColor Yellow }
 function Write-Fail  { param([string]$Msg) Write-Host "  x $Msg" -ForegroundColor Red    }
 
-$script:CanPrompt = -not [Console]::IsInputRedirected
 
 Write-Host ""
 Write-Host "  Hex CLI - installer" -ForegroundColor White
@@ -168,17 +167,11 @@ foreach ($sub in @("", "logs", "chatlog")) {
 }
 Write-Ok "$shellaiDir ready."
 
-$configSrc  = Join-Path $InstallDir "shellai.example.json"
 $configDest = Join-Path $shellaiDir "shellai.json"
 $configOld  = Join-Path $InstallDir "shellai.json"   # where older versions kept it
-if (-not (Test-Path $configDest)) {
-    if (Test-Path $configOld) {
-        Copy-Item $configOld $configDest
-        Write-Ok "Moved your settings to $configDest (from the checkout's shellai.json)."
-    } elseif (Test-Path $configSrc) {
-        Copy-Item $configSrc $configDest
-        Write-Ok "Created $configDest from the template."
-    }
+if (-not (Test-Path $configDest) -and (Test-Path $configOld)) {
+    Copy-Item $configOld $configDest
+    Write-Ok "Moved your settings to $configDest (from the checkout's shellai.json)."
 }
 
 # ---------------------------------------------------------------------------

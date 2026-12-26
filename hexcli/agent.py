@@ -604,13 +604,13 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--print-config", action="store_true", help="Print the merged config and exit.")
     parser.add_argument("--version", action="store_true", help="Print the version and exit.")
     parser.add_argument("--doctor", action="store_true",
-                        help="Check the install (SDK, npurun, models, server) and exit.")
+                        help="Check the install and exit.")
     parser.add_argument("--debug", action="store_true", help="Full tracebacks on errors.")
     parser.add_argument("--fast", action="store_true", help="Answer without streaming.")
     parser.add_argument("--raw", action="store_true", help="No colour or styling; plain text only.")
     parser.add_argument("--yolo", action="store_true",
                         help="Skip the confirm before destructive commands (automation only).")
-    parser.add_argument("--update", action="store_true", help="Pull the latest source, refresh npurun, and exit.")
+    parser.add_argument("--update", action="store_true", help="Install or refresh GenieX and the model, and exit.")
     parser.add_argument("--uninstall", action="store_true",
                         help="Remove the Start Menu shortcut and Terminal profile, optionally .shellai/, and exit.")
     return parser.parse_args()
@@ -1192,7 +1192,10 @@ def _tool_message(config: dict[str, Any], output: str) -> str:
 
 
 def _text_now(path: Any) -> str:
-    return tools.text_now(resolve_path(str(path))) or ""
+    try:
+        return tools.text_now(resolve_path(str(path))) or ""
+    except OSError:
+        return ""
 
 
 def _check_change(path: str, before: str, shell_exe: str) -> tuple[str, bool]:

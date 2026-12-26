@@ -567,7 +567,7 @@ def text_now(path: Path) -> str | None:
     """The file's text for showing, in its own encoding; None when it is gone."""
     try:
         return path.read_text(encoding=_encoding(path), errors="replace")
-    except OSError:
+    except FileNotFoundError:
         return None
 
 

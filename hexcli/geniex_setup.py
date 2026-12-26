@@ -7,18 +7,22 @@ model comes from Hex's release, in two parts because GitHub caps a file at 2 GB.
 from __future__ import annotations
 
 import hashlib
+import http.client
+import msvcrt
 import os
 import shutil
 import subprocess
 import sys
 import time
 import urllib.request
+import winreg
 from collections.abc import Callable
 from pathlib import Path
 
 from . import geniex, paths, ui
 
 _NO_WINDOW = 0x08000000
+REQUIRED = ".".join(map(str, geniex.REQUIRED_GENIEX))
 RUNTIME_URL = ("https://github.com/qualcomm/GenieX/releases/download/v0.14.0/"
                "geniex-cli-setup-windows-arm64-v0.14.0.exe")
 RUNTIME_SHA256 = "922268ce4521cf4b860e56af65558a6c11b91c1f8b7bd918457f4485dc8d3a49"
@@ -42,6 +46,27 @@ def download(urls: tuple[str, ...], dest: Path, size: int, sha256: str, label: s
     """The parts at `urls`, joined, at `dest`. A stopped download goes on
     where it was; a file with the wrong checksum is deleted."""
     dest.parent.mkdir(parents=True, exist_ok=True)
+    if dest.exists() and dest.stat().st_size == size and _sha256(dest) == sha256:
+        return
+    lock = dest.with_name(dest.name + ".lock")
+    with lock.open("a") as f:
+        try:
+            msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+        except OSError:
+            raise OSError("another window is downloading it") from None
+        try:
+            _fetch(urls, dest, size, sha256, label)
+        finally:
+            f.close()                # closing releases the lock
+            lock.unlink(missing_ok=True)
+
+
+def _length(url: str) -> int:
+    with urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=30) as r:
+        return int(r.headers["Content-Length"] or 0)
+
+
+def _fetch(urls: tuple[str, ...], dest: Path, size: int, sha256: str, label: str) -> None:
     part = dest.with_name(dest.name + ".part")
     have = part.stat().st_size if part.exists() else 0
     if have > size:
@@ -49,11 +74,12 @@ def download(urls: tuple[str, ...], dest: Path, size: int, sha256: str, label: s
         have = 0
     if shutil.disk_usage(dest.parent).free < size - have + 500_000_000:
         raise OSError(f"{label} needs {(size - have) / 1e9:.1f} GB of free disk space")
+    lengths = [_length(url) for url in urls]
+    if sum(lengths) != size:         # a sign-in page of the network, not the file
+        raise OSError(f"{label} was not found at its address")
     start, shown = 0, 0.0
     with part.open("ab") as out:
-        for url in urls:
-            with urllib.request.urlopen(urllib.request.Request(url, method="HEAD"), timeout=30) as r:
-                length = int(r.headers["Content-Length"])
+        for url, length in zip(urls, lengths, strict=True):
             offset, start = have - start, start + length
             if offset >= length:
                 continue
@@ -78,13 +104,19 @@ def download(urls: tuple[str, ...], dest: Path, size: int, sha256: str, label: s
     part.replace(dest)
 
 
+def on_arm() -> bool:
+    """The machine, not this Python: an x64 one runs emulated on ARM."""
+    with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SYSTEM\CurrentControlSet\Control\Session Manager\Environment") as key:
+        return winreg.QueryValueEx(key, "PROCESSOR_ARCHITECTURE")[0] == "ARM64"
+
+
 def runtime_ready() -> bool:
     exe = geniex.find_exe()
     return exe.exists() and geniex.version(exe) >= geniex.REQUIRED_GENIEX
 
 
 def model_current() -> bool:
-    return geniex.model_ok() and (geniex.model_dir() / MODEL_FILE).exists()
+    return geniex.model_ok() and geniex.listed_file() == MODEL_FILE
 
 
 def install_runtime() -> None:
@@ -102,27 +134,42 @@ def install_runtime() -> None:
 def install_model() -> None:
     target = geniex.model_dir() / MODEL_FILE
     download(MODEL_URLS, target, MODEL_SIZE, MODEL_SHA256, "Model")
+    geniex.stop()                    # Hex's own server would keep the old model open
     geniex.add_model(target)
 
 
 def ensure(ask: Callable[[str], bool]) -> bool:
-    """Install what is missing, after asking. False: something still is."""
+    """Install what is missing. Everything is asked first, so nobody has to
+    wait for a second question. False: something is still missing."""
+    override = os.environ.get("HEX_GENIEX_EXE", "").strip()
+    need_runtime, need_model = not runtime_ready(), not model_current()
+    if need_runtime and override:
+        _say(f"HEX_GENIEX_EXE names {override}, which is not GenieX {REQUIRED} or newer.")
+        return False
+    if need_runtime and not on_arm():
+        _say("The model needs Windows on ARM with a Snapdragon X chip.")
+        return False
+    if need_runtime:
+        old = geniex.version(geniex.installed_exe())
+        if not ask(f"GenieX {'.'.join(map(str, old))} is installed. Replace it with {REQUIRED} (75 MB)?" if old
+                   else f"Install GenieX {REQUIRED} from Qualcomm (75 MB)?"):
+            return False
+    if need_model and not ask("Download the Hex model (2.6 GB)?"):
+        if not geniex.model_ok():
+            return False
+        need_model = False
     try:
-        if not runtime_ready():
-            old = geniex.version(geniex.installed_exe())
-            text = "Install GenieX 0.14.0 from Qualcomm (75 MB)?"
-            if old:
-                text = f"GenieX {'.'.join(map(str, old))} is installed. Replace it with 0.14.0 (75 MB)?"
-            if not ask(text):
-                return False
+        if need_runtime:
             install_runtime()
             _say("GenieX was installed.")
-        if not model_current():
-            if not ask("Download the Hex model (2.6 GB)?"):
-                return geniex.model_ok()
+        if need_model:
             install_model()
             _say("The model was downloaded.")
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        geniex.write_config()        # `hexcli` finds the new server from now on
+    except KeyboardInterrupt:
+        _say("Setup was stopped. Run  hexcli --update  to continue.")
+        return False
+    except (OSError, ValueError, http.client.HTTPException, subprocess.SubprocessError) as exc:
         _say(f"Setup did not finish: {exc}. Run  hexcli --update  to continue.")
         return False
     return True

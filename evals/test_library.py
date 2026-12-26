@@ -168,6 +168,17 @@ def test_older_windows_text_keeps_its_accents() -> None:
         library.add(str(root / "docs"))
         assert "céramique" in library.search_library_tool("cuisson longtemps")
 
+def test_a_file_deleted_from_a_folder_added_twice_over_is_forgotten() -> None:
+    with home() as root:
+        docs = root / "docs"
+        (docs / "sub").mkdir()
+        (docs / "sub" / "z.md").write_text("Zeppelins were filled with hydrogen, a gas lighter than air.", encoding="utf-8")
+        library.add(str(docs))
+        library.add(str(docs / "sub"))
+        (docs / "sub" / "z.md").unlink()
+        library.add(str(docs))
+        assert "hydrogen" not in library.search_library_tool("hydrogen zeppelins")
+
 
 TESTS = [v for k, v in list(globals().items()) if k.startswith("test_")]
 

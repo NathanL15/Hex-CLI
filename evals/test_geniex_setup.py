@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import sys
 import tempfile
@@ -105,12 +106,15 @@ def test_setup_asks_and_a_no_changes_nothing() -> None:
     asked: list[str] = []
     with tempfile.TemporaryDirectory() as d, \
             mock.patch.dict(os.environ, {"HEXCLI_HOME": d, "LOCALAPPDATA": d, "HEX_GENIEX_EXE": "", "HEX_GENIEX_DATA": ""}), \
-            mock.patch.object(geniex_setup, "install_runtime", side_effect=AssertionError("installed")):
+            mock.patch.object(geniex_setup, "install_runtime", side_effect=AssertionError("installed")), \
+            mock.patch.object(geniex_setup, "on_arm", lambda: True):
         assert geniex_setup.ensure(lambda t: asked.append(t) or False) is False
         assert asked == ["Install GenieX 0.14.0 from Qualcomm (75 MB)?"]
         with mock.patch.object(geniex, "version", lambda *_: (0, 3, 18)):
             geniex_setup.ensure(lambda t: asked.append(t) or False)
         assert asked[1].startswith("GenieX 0.3.18 is installed. Replace it")
+        with mock.patch.object(geniex_setup, "on_arm", lambda: False):
+            assert geniex_setup.ensure(lambda t: asked.append(t) or True) is False and len(asked) == 2
 
 
 def test_setup_registers_the_downloaded_model() -> None:
@@ -134,6 +138,69 @@ def test_an_existing_npurun_install_keeps_working() -> None:
         assert geniex.selected()                       # both: the new one
         with mock.patch.dict(os.environ, {"HEX_RUNTIME": "npurun"}):
             assert not geniex.selected()
+
+def test_another_page_at_the_address_writes_nothing() -> None:
+    """A hotel's sign-in page answers 200 for any address."""
+    with tempfile.TemporaryDirectory() as d, _Server() as urls:
+        (Path(d) / "x.gguf.part").write_bytes(DATA[:100])
+        for wrong in (urls[:1], (urls[0], urls[0])):
+            try:
+                geniex_setup.download(wrong, Path(d) / "x.gguf", len(DATA), SHA, "Model")
+                raise AssertionError("accepted")
+            except OSError as exc:
+                assert "was not found at its address" in str(exc)
+        assert (Path(d) / "x.gguf.part").read_bytes() == DATA[:100] and _Files.asked == []
+
+
+def test_two_windows_do_not_share_a_download() -> None:
+    import msvcrt
+    with tempfile.TemporaryDirectory() as d, _Server() as urls:
+        with (Path(d) / "x.gguf.lock").open("a") as other:
+            msvcrt.locking(other.fileno(), msvcrt.LK_NBLCK, 1)
+            try:
+                geniex_setup.download(urls, Path(d) / "x.gguf", len(DATA), SHA, "Model")
+                raise AssertionError("both wrote")
+            except OSError as exc:
+                assert "another window" in str(exc)
+        geniex_setup.download(urls, Path(d) / "x.gguf", len(DATA), SHA, "Model")
+        _Files.asked.clear()
+        geniex_setup.download(urls, Path(d) / "x.gguf", len(DATA), SHA, "Model")
+        assert _Files.asked == [], "a complete file is not fetched again"
+
+
+def test_a_model_the_server_still_holds_is_replaced_and_listed() -> None:
+    with tempfile.TemporaryDirectory() as d, mock.patch.dict(os.environ, {"HEXCLI_HOME": d, "HEX_GENIEX_DATA": ""}):
+        for name in ("old.gguf", geniex_setup.MODEL_FILE):
+            (Path(d) / name).write_bytes(b"GGUF" + name.encode())
+        old = geniex.add_model(Path(d) / "old.gguf")
+        with old.open("rb"):
+            assert not geniex_setup.model_current()
+            geniex.add_model(Path(d) / geniex_setup.MODEL_FILE)
+            assert geniex_setup.model_current() and geniex.listed_file() == geniex_setup.MODEL_FILE
+
+
+def test_choices_outlive_the_move_to_the_new_model() -> None:
+    from hexcli import config
+    with tempfile.TemporaryDirectory() as d, \
+            mock.patch.dict(os.environ, {"HEXCLI_HOME": d, "HEX_RUNTIME": "geniex"}), mock.patch.object(paths, "CHECKOUT_DIR", None):
+        home = Path(d)
+        (home / "shellai_npurun.json").write_text(
+            '\ufeff{"history_retention_days": 3650, "chat_log_enabled": false, "temperature": 0.7, "prompt_split": true}', encoding="utf-8")
+        got = config.load_config(geniex.write_config())
+        assert got["history_retention_days"] == 3650 and got["chat_log_enabled"] is False
+        assert got["temperature"] == 0.1 and got["prompt_split"] is False
+        # a short shellai.json holds choices, not a server
+        (home / "shellai.json").write_text('{"network_access": "deny", "show_diffs": false}', encoding="utf-8")
+        assert paths.default_config_path() == geniex.config_path()
+        got = config.load_config(paths.default_config_path())
+        assert got["network_access"] == "deny" and got["show_diffs"] is False and got["prompt_shape"] == "lean"
+        # one written whole by a first run counts only where its policy was changed
+        (home / "shellai.json").write_text(json.dumps({**config.DEFAULT_CONFIG, "network_access": "deny", "show_diffs": False}), encoding="utf-8")
+        got = config.load_config(paths.default_config_path())
+        assert got["network_access"] == "deny" and got["show_diffs"] is True and got["prompt_shape"] == "lean"
+        # another backend is another backend
+        (home / "shellai.json").write_text('{"backend": "ollama", "model": "x", "network_access": "deny"}', encoding="utf-8")
+        assert paths.default_config_path().name == "shellai.json"
 
 
 TESTS = [v for k, v in list(globals().items()) if k.startswith("test_")]

@@ -72,7 +72,11 @@ def _changes(first: dict[str, str | None], root: Path) -> list[str]:
     out = []
     for path, before in first.items():
         name, p = _name(path, root), Path(path)
-        after = text_now(p)
+        try:
+            after = text_now(p)
+        except OSError as exc:
+            out.append(f"### {name} (could not be read: {exc.strerror})")
+            continue
         old = None if before is None else before.replace("\r\n", "\n")
         if after == old:
             continue

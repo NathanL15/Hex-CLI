@@ -71,7 +71,7 @@ def changed_lines(before: str, after: str, limit: int = 400) -> str:
     tail = next((i for i in range(shorter - head) if old[-1 - i] != new[-1 - i]), shorter - head)
     a, b = old[head:len(old) - tail], new[head:len(new) - tail]
     if len(a) * len(b) > 250_000:        # matching takes seconds on a large rewrite, and only `limit` is shown
-        runs = [(0, len(b))]
+        runs = [(0, 1), (len(b) - 1, len(b))]
     else:
         runs = [op[3:] for op in difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes() if op[0] != "equal"]
     parts = ["\n".join(new[max(0, head + start - 1):head + end + 1]) for start, end in runs]

@@ -152,8 +152,8 @@ def add(target: str) -> tuple[int, list[tuple[str, str]]]:
     with closing(_open()) as db:
         files = _files(root)
         kept = {str(p) for p in files}
-        for doc, path in db.execute("SELECT id, path FROM docs WHERE root = ?", (str(root),)).fetchall():
-            if path not in kept:
+        for doc, path in db.execute("SELECT id, path FROM docs").fetchall():
+            if root in Path(path).parents and path not in kept:
                 _forget(db, doc)
         for p in files:
             old = None

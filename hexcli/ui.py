@@ -726,7 +726,7 @@ HELP_TEXT = textwrap.dedent("""
       Ctrl+L                    clear the screen
       Ctrl+Plus / Ctrl+Minus    text size in the classic console
 
-    The agent runs qwen3-4b-instruct-2507 on the Hexagon NPU through npurun.
+    The model runs on the Hexagon NPU. /doctor names it and its runtime.
 """).strip()
 
 

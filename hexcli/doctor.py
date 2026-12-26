@@ -1,10 +1,7 @@
 #!/usr/bin/env python3
 """hexcli.doctor — diagnose an installation and say exactly how to fix it.
 
-The QAIRT SDK cannot be redistributed and the NPU bundles are multi-GB, so
-this project can never be a one-click install. The honest response is to
-diagnose perfectly: every check prints PASS/WARN/FAIL plus the exact command
-that fixes it.
+Every check prints PASS/WARN/FAIL plus the exact command that fixes it.
 
 This exists because of a real failure: the ONNX embedding model was never
 installed on the development machine, so semantic memory silently no-opped
@@ -47,8 +44,8 @@ def _mark(status: str) -> str:
 
 def check_python() -> Check:
     v = sys.version_info
-    if v < (3, 10):
-        return Check("Python", FAIL, f"{v.major}.{v.minor}; 3.10 or newer required",
+    if v < (3, 11):
+        return Check("Python", FAIL, f"{v.major}.{v.minor}; 3.11 or newer required",
                      "Install the ARM64 build of Python 3.11 or newer from python.org.")
     return Check("Python", PASS, f"{v.major}.{v.minor}.{v.micro} ({sys.executable})")
 
@@ -185,7 +182,9 @@ def check_geniex() -> list[Check]:
     from . import geniex
     exe = geniex.find_exe()
     if not exe.exists():
-        return [Check("GenieX", FAIL, f"not found at {exe}", "hexcli --update")]
+        old = ".".join(map(str, geniex.version(geniex.installed_exe())))
+        return [Check("GenieX", FAIL, f"{old} is installed; {'.'.join(map(str, geniex.REQUIRED_GENIEX))} required" if old
+                      else "not found", "hexcli --update")]
     have, need = geniex.version(exe), geniex.REQUIRED_GENIEX
     text = ".".join(map(str, have)) or "unknown version"
     checks = [Check("GenieX", PASS if have >= need else FAIL, f"{text} at {exe}",
@@ -265,6 +264,8 @@ def run_doctor(config: dict[str, Any], app_dir: Path | None = None) -> int:
     else:
         checks += check_qairt()
         checks += check_npurun()
+        if os.environ.get("HEX_RUNTIME", "").strip().lower() != "npurun":
+            checks.append(Check("model", WARN, "a newer one is available", "hexcli --update"))
     checks.append(check_server(config))
     checks.append(check_ruff())
     checks += check_workspace()

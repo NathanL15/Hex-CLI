@@ -2,11 +2,11 @@
 """hexcli.launcher — start the NPU server, then the REPL.
 
 The `hex` command (and `Hex CLI.cmd` / `launcher.py` in a checkout) runs
-this. It finds the QAIRT SDK and the npurun build, pulls the model bundle
-on first use, starts `npurun serve` if it is not up, writes the runtime
-config under ~/.shellai, and runs `python -m hexcli.agent` with the
-server's environment. Qwen3-4B on the Hexagon NPU is the only path: a
-missing prerequisite is reported with the fix, never substituted.
+this. It offers what is missing (GenieX, the model), starts the model
+server if it is not up, writes the runtime config under ~/.shellai, and
+runs `python -m hexcli.agent` on it. `geniex.selected()` decides between
+GenieX and the older npurun path, which needs the QAIRT SDK. A missing
+prerequisite is reported with the fix, never substituted.
 """
 from __future__ import annotations
 
@@ -41,8 +41,7 @@ from . import paths
 # but without whatever the newer fork added (2.6.x: host polling off, the
 # start-up prime, the request-ending watchdog, the async-init override), and
 # nothing used to say so. Now --doctor fails on it, the launcher warns, and
-# install.ps1 / hexcli --update replace it. install.ps1 reads this line by
-# regex, so keep the shape `REQUIRED_NPURUN = (a, b, c)`.
+# hexcli --update replaces it.
 REQUIRED_NPURUN = (0, 2, 3)
 NPURUN_RELEASES = "https://github.com/NathanL15/npurun/releases"
 
@@ -137,7 +136,7 @@ def find_qairt_root(env_value: str | None = None, stack_dir: Path | None = None)
 
 
 NPURUN_MODEL     = "qwen3-4b-instruct-2507"
-NPURUN_MODEL_DIR = Path.home() / "AppData" / "Local" / "npurun" / "models" / NPURUN_MODEL
+NPURUN_MODEL_DIR = paths.npurun_model_dir()
 NPURUN_PORT      = 11435
 NPURUN_LOG       = paths.npurun_log_path()
 NPURUN_CONFIG    = paths.runtime_config_path()

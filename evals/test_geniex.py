@@ -179,13 +179,13 @@ def test_stop_ends_only_the_recorded_process() -> None:
 
 def test_the_launcher_and_doctor_name_what_is_missing() -> None:
     with tempfile.TemporaryDirectory() as tmp, \
-            mock.patch.dict(os.environ, {"HEXCLI_HOME": tmp, "HEX_RUNTIME": "geniex"}), \
+            mock.patch.dict(os.environ, {"HEXCLI_HOME": tmp, "LOCALAPPDATA": tmp, "HEX_RUNTIME": "geniex"}), \
             mock.patch.object(launcher, "_hold_window"), \
             mock.patch.object(launcher, "run_npurun_path", side_effect=AssertionError("npurun started")), \
             mock.patch.object(sys, "argv", ["hex"]):
         assert launcher.main() == 1
         checks = doctor.check_geniex()
-        assert checks[0].status == doctor.FAIL and "not found" in checks[0].detail
+        assert checks[0].status == doctor.FAIL and "not found" in checks[0].detail and checks[0].fix == "hexcli --update"
 
 
 def test_the_repl_restarts_geniex() -> None:
@@ -216,8 +216,9 @@ def test_an_installed_geniex_is_used_only_when_new_enough() -> None:
         own = Path(d) / "own" / "app" / "geniex.exe"
         with mock.patch.object(geniex, "version", lambda *_: (0, 3, 18)):
             assert geniex.find_exe() == own
-        with mock.patch.object(geniex, "version", lambda *_: (0, 14, 0)):
+        with mock.patch.object(geniex, "version", lambda p: (0, 14, 0) if p.exists() else ()):
             assert geniex.find_exe() == exe
+
 
 def test_a_last_message_larger_than_the_window_is_cut_to_fit() -> None:
     out = geniex.shape(_config(), {"model": "m", "messages": [{"role": "system", "content": "s"},
