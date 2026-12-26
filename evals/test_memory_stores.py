@@ -22,6 +22,7 @@ if sys.platform == "win32":
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 import hexcli.agent as sa
 import hexcli.memory as mem
+from hexcli import paths  # noqa: E402
 
 # ---------------------------------------------------------------------------
 # Feature 13 — Global vs project memory split
@@ -88,8 +89,8 @@ def test_vector_store_accepts_store_dir_kwarg() -> None:
         assert store._max_entries == 100
 
 
-def test_global_store_dir_is_in_home() -> None:
-    assert mem._GLOBAL_STORE_DIR.is_relative_to(Path.home())
+def test_global_store_is_in_the_data_folder() -> None:
+    assert mem._GLOBAL_STORE_DIR.parent == paths.data_dir(create=False)
 
 
 # ---------------------------------------------------------------------------
@@ -320,7 +321,7 @@ TESTS = [
     test_routing_no_file_touch_goes_to_global_store,
     test_routing_empty_tools_skipped,
     test_vector_store_accepts_store_dir_kwarg,
-    test_global_store_dir_is_in_home,
+    test_global_store_is_in_the_data_folder,
     test_unified_search_queries_both_stores,
     test_unified_search_deduplicates_by_content,
     test_unified_search_ranks_by_score,
