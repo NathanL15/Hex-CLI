@@ -259,7 +259,8 @@ def test_a_reader_that_can_run_code_still_asks() -> None:
                 "(Get-Item a.txt).Delete()", "[IO.File]::Delete('a.txt')",
                 "Get-ChildItem *.tmp | % -MemberName:Delete", "Get-ChildItem *.tmp | ForEach-Object Del*te",
                 "Get-ChildItem *.tmp | % -Confirm:$false Delete", "Get-ChildItem | % { $m='Delete'; $_.$m() }",
-                "Get-ChildItem | % { $_.Delete.Invoke() }", "git log (gi a).Delete()"):
+                "Get-ChildItem | % { $_.Delete.Invoke() }", "git log (gi a).Delete()",
+                "git push origin main --force", "git push -f", "git branch -D old"):
         assert sf.classify_command(cmd) in ("destructive", "sensitive"), cmd
 
 
@@ -272,7 +273,7 @@ def test_registry_hives_are_sensitive_and_config_files_are_not() -> None:
 def test_a_method_named_in_a_programs_arguments_is_not_a_delete() -> None:
     for cmd in ('git commit -m "Fix session.delete() on logout"', 'findstr /s ".delete(" *.py',
                 "python -c \"import requests; requests.delete('http://localhost/x')\"",
-                "Get-ChildItem | % Name", "Get-ChildItem | ForEach-Object { $_.Name[0] }", "1..5 | % { $_ % 2 }"):
+                "git push origin main", "git branch -d old", "Get-ChildItem | % Name", "Get-ChildItem | ForEach-Object { $_.Name[0] }", "1..5 | % { $_ % 2 }"):
         assert sf.classify_command(cmd) in ("safe", "caution"), cmd
 
 

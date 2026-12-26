@@ -25,6 +25,7 @@ the Hexagon NPU, not single-run anecdotes.
 - Deleting through an object asks first: `Get-ChildItem | % Delete` was
   classed as safe, `(Get-Item x).Delete()` and `[IO.File]::Delete('x')` ran
   without a question. None of 2,293 recorded commands changes class.
+- `git push origin main --force` and `git branch -D x` ask first.
 - `/handoff` leaves the session for Claude Code in
   `.shellai/handoff-to-claude.md`: requests and answers, every changed file as
   a diff against its state before the session, other files changed meanwhile,
