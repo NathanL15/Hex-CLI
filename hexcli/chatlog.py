@@ -39,9 +39,9 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from hexcli import geniex
+from hexcli import geniex, paths
 
-_DEFAULT_DIR = Path.home() / ".shellai" / "chatlog"
+_DEFAULT_DIR = paths.data_dir(create=False) / "chatlog"
 _SECRET_MARKERS = ("key", "token", "secret", "password")
 
 
@@ -92,7 +92,8 @@ def _server_info(config: dict[str, Any]) -> dict[str, Any]:
         from hexcli import http_client
         base = str(config["openai_compatible"]["base_url"]).rstrip("/")
         data = http_client.http_json_get(f"{base}/models", timeout_s=3)
-        first = (data.get("data") or [{}])[0]
+        models = data.get("data") or [{}]
+        first = next((m for m in models if str(m.get("id", "")).startswith(str(config.get("model")))), models[0])
         return {k: first.get(k) for k in ("id", "context_size", "input_token_budget") if first.get(k) is not None}
     except Exception:
         return {}

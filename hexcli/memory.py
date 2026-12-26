@@ -21,6 +21,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from hexcli import paths
+
 if TYPE_CHECKING:
     import numpy as np
 
@@ -40,8 +42,8 @@ _MAX_SEQ_LEN = 256
 _MAX_RULES = 50
 
 # Global store — cross-project, lives in the user's home dir.
-_GLOBAL_STORE_DIR = Path.home() / ".shellai" / "global_vector_store"
-_RULES_PATH = Path.home() / ".shellai" / "memory_rules.md"
+_GLOBAL_STORE_DIR = paths.data_dir(create=False) / "global_vector_store"
+_RULES_PATH = paths.data_dir(create=False) / "memory_rules.md"
 
 # NPU inference lock — serialises LLM calls (call_llm acquires it).
 _NPU_INFERENCE_LOCK: threading.Lock = threading.Lock()

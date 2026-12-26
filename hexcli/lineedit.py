@@ -36,6 +36,8 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
+from hexcli import paths
+
 # ── key tokens ──────────────────────────────────────────────────────────────
 # Multi-character names never collide with printable input, which is always a
 # single character.
@@ -1268,7 +1270,7 @@ def make_reader(
 
     path_text = str(config.get("input_history_file", "") or "")
     path = Path(path_text).expanduser() if path_text else \
-        Path.home() / ".shellai" / "input_history"
+        paths.data_dir(create=False) / "input_history"
     editor = LineEditor(
         history=History(path, int(config.get("input_history_limit", 500))),
         completer=default_completer(commands, config_keys),

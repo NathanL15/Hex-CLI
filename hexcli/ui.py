@@ -22,6 +22,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from hexcli import paths
+
 _COLOR_ON = sys.stdout.isatty() and __import__("os").environ.get("NO_COLOR") is None
 
 
@@ -370,7 +372,7 @@ def install_margin(pad: int) -> None:
 # Console font (classic conhost only; Windows Terminal zooms by itself)
 # ---------------------------------------------------------------------------
 
-_FONT_STATE_PATH = Path.home() / ".shellai" / "console_font"
+_FONT_STATE_PATH = paths.data_dir(create=False) / "console_font"
 _FONT_MIN, _FONT_MAX, _FONT_STEP = 8, 40, 2
 _ZOOM_ANCHOR_PX: tuple[int, int] | None = None   # window size to keep across zooms
 

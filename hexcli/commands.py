@@ -20,6 +20,8 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
+from hexcli import paths
+
 # Command names stay boring on purpose: they share a namespace with
 # built-ins and Tab completion, and "my command.md" or "café.md" would
 # produce names the parser splits apart.
@@ -30,9 +32,8 @@ ARGUMENTS_PLACEHOLDER = "$ARGUMENTS"
 
 def _command_dirs(home: Path | None = None, cwd: Path | None = None) -> list[Path]:
     """Global dir first, project dir last — later entries win collisions."""
-    home = home or Path.home()
     cwd = cwd or Path.cwd()
-    dirs = [home / ".shellai" / "commands"]
+    dirs = [(home / ".shellai" if home else paths.data_dir(create=False)) / "commands"]
     project = cwd / ".shellai" / "commands"
     if project.resolve() != dirs[0].resolve():
         dirs.append(project)
