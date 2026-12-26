@@ -249,7 +249,7 @@ def version(exe: Path | None = None) -> tuple[int, ...]:
 @functools.lru_cache(maxsize=8)
 def _version(exe: str, _mtime: int) -> tuple[int, ...]:
     try:
-        out = subprocess.run([exe, "version"], capture_output=True, text=True, timeout=15,
+        out = subprocess.run([exe, "version"], capture_output=True, text=True, timeout=30,
                              env=env(), stdin=subprocess.DEVNULL, creationflags=_NO_WINDOW).stdout
     except Exception:
         return ()

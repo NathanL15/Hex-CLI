@@ -63,7 +63,7 @@ def summarize(sessions: dict[str, list[dict]]) -> dict:
         for r in recs:
             k = r.get("kind")
             if k == "session_start":
-                versions[f"hexcli {r.get('version', '?')} / {r.get('npurun') or 'npurun ?'}"] += 1
+                versions[f"hexcli {r.get('version', '?')} / {r.get('runtime') or r.get('npurun') or 'runtime ?'}"] += 1
                 models[f"{r.get('model', '?')} ({r.get('backend', '?')}, budget {(r.get('server') or {}).get('input_token_budget', '?')})"] += 1
             elif k == "command":
                 commands[str(r.get("text", "")).split()[0] if r.get("text") else "?"] += 1
@@ -168,7 +168,7 @@ def replay(recs: list[dict], full: bool = False) -> None:
         ts = str(r.get("ts", ""))[11:19]
         if k == "session_start":
             print(f"== session {r.get('session', '')[:8]}  hexcli {r.get('version')}  {r.get('model')}  "
-                  f"{r.get('npurun')}  budget {(r.get('server') or {}).get('input_token_budget')}  cwd {r.get('cwd')}")
+                  f"{r.get('runtime') or r.get('npurun')}  budget {(r.get('server') or {}).get('input_token_budget')}  cwd {r.get('cwd')}")
         elif k == "command":
             print(f"{ts}  > {r.get('text')}")
         elif k == "turn_start":

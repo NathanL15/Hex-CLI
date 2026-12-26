@@ -17,6 +17,7 @@ import json
 import subprocess
 import sys
 import tempfile
+import unittest.mock
 from pathlib import Path
 from typing import Any
 
@@ -162,7 +163,17 @@ def test_report_tool_summarises_and_replays() -> None:
         assert "you> say hi" in r.stdout and "model 2.0s" in r.stdout, r.stdout
 
 
+def test_the_log_names_the_runtime_it_talked_to() -> None:
+    from hexcli import geniex
+    def at(url: str) -> str:
+        return chatlog.runtime_version({"backend": "openai", "openai_compatible": {"base_url": url}})
+    with unittest.mock.patch.object(geniex, "version", lambda *_: (0, 14, 0)):
+        assert at(geniex.base_url()) == "geniex 0.14.0"
+        assert at("http://127.0.0.1:8080/v1") == "" and chatlog.runtime_version({"backend": "mock"}) == ""
+
+
 TESTS = [
+    test_the_log_names_the_runtime_it_talked_to,
     test_session_start_has_versions_and_redacts_secrets,
     test_probe_records_requests_replies_tools_and_end,
     test_system_prompt_stored_once_per_session,

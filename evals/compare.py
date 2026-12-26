@@ -41,8 +41,8 @@ def _arm_line(label: str, path: Path, d: dict[str, Any]) -> str:
     bits = [f"protocol {d.get('protocol') or 'v1'}", f"{d.get('runs_per_case')} runs/case"]
     if meta.get("git_sha"):
         bits.append(f"git {meta['git_sha']}{'+' if meta.get('git_dirty') else ''}")
-    if meta.get("npurun"):
-        bits.append(meta["npurun"])
+    if runtime := meta.get("runtime") or meta.get("npurun"):   # the name before 3.0
+        bits.append(runtime)
     if server.get("input_token_budget"):
         bits.append(f"budget {server['input_token_budget']}")
     if d.get("seed") is not None:

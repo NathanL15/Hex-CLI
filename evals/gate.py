@@ -235,7 +235,7 @@ def scoreboard(path: Path, extra_baselines: list[Path] = ()) -> str:
         f"| run-level | {passes}/{runs} ({passes / runs:.1%}) |" if runs else "| run-level | n/a |",
         f"| gate set | {len(gate)} cases — a candidate must keep every one (recheck rule: 6 runs, one miss allowed) |",
         f"| ceiling panel | {len(ceiling)} cases — tracked, not gated |",
-        f"| build | git {meta.get('git_sha', '?')}{'+' if meta.get('git_dirty') else ''}, {meta.get('npurun') or 'npurun ?'} |",
+        f"| build | git {meta.get('git_sha', '?')}{'+' if meta.get('git_dirty') else ''}, {meta.get('runtime') or meta.get('npurun') or 'runtime ?'} |",
         f"| server | budget {server.get('input_token_budget', '?')}, window {server.get('context_size', '?')} |",
         f"| order | seed {d.get('seed', '—')} |",
         (f"| canary | {canary['start']}s → {canary['end']}s |" if canary.get("start") and canary.get("end")

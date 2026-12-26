@@ -62,7 +62,7 @@ _TRACE_TEXT_CAP = 2000  # chars kept per raw response / tool output in saved tra
 # ---------------------------------------------------------------------------
 
 def run_metadata(config: dict[str, Any]) -> dict[str, Any]:
-    """Build and server identity: git SHA (+ dirty flag), npurun version, the
+    """Build and server identity: git SHA (+ dirty flag), runtime version, the
     budget and window the server advertises, QAIRT root, Rewind mode. Two
     results files are only comparable when these agree; before this the
     baseline's runtime had to be inferred from file dates."""
@@ -77,7 +77,7 @@ def run_metadata(config: dict[str, Any]) -> dict[str, Any]:
         meta["git_dirty"] = bool(dirty)
     except Exception:
         pass
-    meta["npurun"] = chatlog._npurun_version()
+    meta["runtime"] = chatlog.runtime_version(config)
     meta["server"] = chatlog._server_info(config)
     meta["backend"] = config.get("backend")
     if config.get("backend") == "openai":

@@ -5,7 +5,7 @@ Telemetry (.shellai/logs) is a redacted summary: prompts cut at 500 chars,
 edit contents replaced by their lengths. This log keeps everything, so a
 session can be replayed and a failure understood after the fact:
 
-  session_start   version, model, backend, server budget, npurun/QAIRT
+  session_start   version, model, backend, server budget, runtime/QAIRT
                   versions, the config in force (secrets redacted)
   command         every slash command typed
   turn_start      the request as typed, history size, context gauge
@@ -39,6 +39,8 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from hexcli import geniex
+
 _DEFAULT_DIR = Path.home() / ".shellai" / "chatlog"
 _SECRET_MARKERS = ("key", "token", "secret", "password")
 
@@ -65,7 +67,15 @@ def _hash(text: str) -> str:
     return hashlib.sha1(text.encode("utf-8", "replace")).hexdigest()[:12]
 
 
-def _npurun_version() -> str:
+def runtime_version(config: dict[str, Any]) -> str:
+    """The server this config talks to and its version, as "geniex 0.14.0"."""
+    url = str((config.get("openai_compatible") or {}).get("base_url", ""))
+    if config.get("backend") != "openai":
+        return ""
+    if url.rstrip("/") == geniex.base_url():
+        return " ".join(["geniex", ".".join(map(str, geniex.version()))]).strip()
+    if ":11435" not in url:             # npurun's port; any other server is not ours
+        return ""
     exe = shutil.which("npurun") or str(Path.home() / ".cargo" / "bin" / "npurun.exe")
     try:
         out = subprocess.run([exe, "--version"], capture_output=True, text=True, timeout=5)
@@ -75,7 +85,7 @@ def _npurun_version() -> str:
 
 
 def _server_info(config: dict[str, Any]) -> dict[str, Any]:
-    """The budget and window the server advertises, when it is npurun."""
+    """The budget and window the server advertises, when it does."""
     if config.get("backend") != "openai":
         return {}
     try:
@@ -112,7 +122,7 @@ class ChatLog:
                 model=str(config.get("model", "")),
                 backend=str(config.get("backend", "")),
                 server=_server_info(config),
-                npurun=_npurun_version(),
+                runtime=runtime_version(config),
                 qairt=os.environ.get("QNN_SDK_ROOT", ""),
                 rewind_mode=os.environ.get("NPURUN_REWIND", ""),
                 cwd=cwd or str(Path.cwd()),
