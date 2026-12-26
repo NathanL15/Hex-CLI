@@ -54,7 +54,7 @@ It checks the machine, installs the package, downloads GenieX (75 MB), the
 model (2.6 GB) and the small embedding model that memory uses, and runs
 `--doctor` when it finishes. It skips steps that are already done, so run
 it again after fixing anything it reports. A stopped download resumes.
-Everything it writes for you lives in `~\.shellai`.
+The model, your settings and the logs live in `~\.shellai`.
 
 Or install from PyPI. The package is the same one the installer uses:
 
@@ -160,13 +160,20 @@ request has to fit in there too.
 
 `run_command`, `read_file`, `edit_file`, `write_file`, `append_file`,
 `list_directory`, `search_files`, `find_files`, `verify_syntax`, `run_code`,
-`lint_code`, `search_memory`, `fetch_url`, `batch`, `delegate`. Run `/tools`
-for the full signatures.
+`lint_code`, `search_memory`, `search_library`, `fetch_url`, `batch`,
+`delegate`. Run `/tools` for the full signatures.
 
 `edit_file` tries an exact match first, then a whitespace-tolerant match,
 then a close match if there is exactly one; an ambiguous match returns an
 error rather than a guess. `read_file` reads large files in pages. Every
 file change prints a diff and can be reverted with `/undo`.
+
+### Offline documents
+
+`/library add <file or folder>` saves manuals, notes or course material: text,
+Markdown, code, HTML, Word, PowerPoint, notebooks and, with `pypdf` installed,
+PDF. When a question matches them, the agent searches them and names the
+document it used.
 
 ### Memory and logs
 
@@ -205,7 +212,8 @@ doing so.
 
 Config is optional. `~\.shellai\shellai.json` and `.shellai/config.json`
 in a project are merged over the defaults, so you only write the keys you
-change. Name a `backend` in `shellai.json` to use another model server. The ones people change:
+change. Name a `backend` in `shellai.json` to use another model server. The
+ones people change:
 
 | Key | Default | Effect |
 |---|---|---|
@@ -240,8 +248,8 @@ hexcli --update
 This downloads GenieX 0.14.0 from Qualcomm's release and the model from
 Hex's, checks both against a SHA-256, and runs Qualcomm's installer. A
 newer GenieX that is already there is used as it is; an older one is
-replaced only if you agree. To add a model file you downloaded yourself (join the release's two parts
-first):
+replaced only if you agree. To add a model you downloaded yourself, join the
+release's two parts first:
 
 ```powershell
 cmd /c copy /b "hex-qwen3.5-4b-r2-q4_0.gguf.1"+"hex-qwen3.5-4b-r2-q4_0.gguf.2" model.gguf
