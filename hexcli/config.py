@@ -55,6 +55,10 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "prompt_shape": "full",
     # Syntax-check a code file right after each edit and put the result in the edit's own output.
     "auto_verify": False,
+    # Tool results in the wrapper Qwen's chat template expects, so each step extends the last one's prompt.
+    "tool_result_tag": False,
+    # Read the files a request names before the model's first reply.
+    "prefetch_named": False,
     # Rule numbers left out of the full prompt, for measuring what each is worth.
     "drop_rules": [],
     "prompt_split": True,
@@ -164,6 +168,8 @@ _CONFIG_SETTABLE: dict[str, str] = {
     "conditional_rules":              "bool",
     "prompt_shape":                   "str",
     "auto_verify":                    "bool",
+    "tool_result_tag":                "bool",
+    "prefetch_named":                 "bool",
     "prompt_split":                   "bool",
     "prompt_stable_prefix":           "bool",
     "network_access":                 "str",

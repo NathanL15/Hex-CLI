@@ -379,6 +379,12 @@ def _encoding(path: Path) -> str:
     return "utf-8"
 
 
+def _page_room(output_limit: int) -> int:
+    """What is left for a page's text once its header is on it. The header used to be added to a full page,
+    and the caller's trim to the same limit then cut the difference out of the middle."""
+    return max(output_limit - 130, output_limit // 2)
+
+
 def read_file_tool(path_text: str, output_limit: int,
                    offset: int = 0, limit: int = 0) -> str:
     """Read a file. With offset/limit (1-based line numbers), read one page —
@@ -397,8 +403,9 @@ def read_file_tool(path_text: str, output_limit: int,
         start = max(1, int(offset or 1))
         count = max(1, int(limit or 400))
         page, used = [], 0
+        room = _page_room(output_limit)
         for ln in lines[start - 1:start - 1 + count]:
-            if page and used + len(ln) + 1 > output_limit:
+            if page and used + len(ln) + 1 > room:
                 break
             page.append(ln)
             used += len(ln) + 1
@@ -408,7 +415,7 @@ def read_file_tool(path_text: str, output_limit: int,
             header = (f"[lines {start}-{end} of {total}. The file continues: call read_file again "
                       f"with offset={end + 1} to read the next part.]\n")
         ui.tool_event("read", f"{path}  (lines {start}-{end} of {total})")
-        return header + trim_text("\n".join(page), output_limit)
+        return header + trim_text("\n".join(page), room)
     # Avoid loading huge files; read at most 4× output_limit bytes (UTF-8 max 4B/char).
     max_bytes = output_limit * 4
     try:
@@ -438,17 +445,17 @@ def read_file_tool(path_text: str, output_limit: int,
     # with "[truncated]" taught it nothing about how much it had not seen.
     page: list[str] = []
     used = 0
+    room = _page_room(output_limit)
     for ln in content.split("\n"):
-        if used + len(ln) + 1 > output_limit:
+        if used + len(ln) + 1 > room:
             break
         page.append(ln)
         used += len(ln) + 1
     if not page:
         # A single line bigger than the whole budget (minified/binary-ish):
         # fall back to a plain head cut so the model still sees something.
-        ui.tool_event("read", f"{path}  (first {output_limit} chars of a {total}-line file)")
-        return (f"[first {output_limit} chars of {total} lines; use offset/limit]\n"
-                + content[:output_limit])
+        ui.tool_event("read", f"{path}  (first {room} chars of a {total}-line file)")
+        return f"[first {room} chars of {total} lines; use offset/limit]\n" + content[:room]
     end = len(page)
     header = (f"[lines 1-{end} of {total}. The file continues: call read_file again "
               f"with offset={end + 1} to read the next part.]\n")

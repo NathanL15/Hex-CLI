@@ -290,6 +290,28 @@ def _handle_backend_failure(config: dict[str, Any], reason: str) -> None:
             sa.cprint("  Restart failed. Relaunch Hex CLI.", sa.C.YELLOW)
 
 
+def _restore_files(snapshots: dict[str, str | None]) -> None:
+    """Put back the files one turn changed; None is a file the turn created."""
+    restored: list[str] = []
+    failed: list[str] = []
+    for path_str, original in snapshots.items():
+        p = Path(path_str)
+        try:
+            if original is None:
+                if p.exists():
+                    p.unlink()
+                restored.append(f"deleted {p.name}")
+            else:
+                sa.tools.restore_text(p, original)
+                restored.append(p.name)
+        except Exception as exc:  # noqa: BLE001
+            failed.append(f"{p.name}: {exc}")
+    if restored:
+        sa.cprint(f"  Files restored: {', '.join(restored)}", sa.C.DIM)
+    if failed:
+        sa.cprint(f"  Could not restore: {', '.join(failed)}", sa.C.YELLOW)
+
+
 def restart_backend(config: dict[str, Any]) -> bool:
     """Stop and respawn the local npurun server. Returns True when healthy."""
     model = str(config.get("_npurun_model") or "")
@@ -642,30 +664,12 @@ def run_repl(config: dict[str, Any]) -> int:
         # ── undo ──────────────────────────────────────────────────────────
         if norm == "/undo":
             msgs: list[dict[str, str]] = current_session.get("messages", [])
-            if len(msgs) >= 2:
+            if sa.last_turn_unsaved(current_session):
+                _restore_files(sa.pop_undo_snapshots(current_session))
+            elif len(msgs) >= 2:
                 current_session["messages"] = msgs[:-2]
                 sa.touch_session(current_session)
-                # Restore any files mutated during the last agentic turn.
-                snapshots = sa.pop_undo_snapshots(current_session)
-                if snapshots:
-                    restored: list[str] = []
-                    failed: list[str] = []
-                    for path_str, original in snapshots.items():
-                        try:
-                            p = Path(path_str)
-                            if original is None:
-                                if p.exists():
-                                    p.unlink()
-                                restored.append(f"deleted {p.name}")
-                            else:
-                                sa.tools.restore_text(p, original)
-                                restored.append(p.name)
-                        except Exception as exc:
-                            failed.append(f"{Path(path_str).name}: {exc}")
-                    if restored:
-                        sa.cprint(f"  Files restored: {', '.join(restored)}", sa.C.DIM)
-                    if failed:
-                        sa.cprint(f"  Could not restore: {', '.join(failed)}", sa.C.YELLOW)
+                _restore_files(sa.pop_undo_snapshots(current_session))
                 sa.sync_session_store(sessions, current_session)
                 sa.cprint("  Last exchange removed.", sa.C.DIM)
             elif len(msgs) == 1:

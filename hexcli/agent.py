@@ -438,6 +438,16 @@ _SESSION_UNDO_STACK: dict[str, list[dict[str, str | None]]] = {}
 _UNDO_STACK_MAX = 20
 
 
+class UnsavedTurn(dict):
+    """Snapshots of a turn that was cancelled or failed after changing files. Its exchange never joined the
+    history, so /undo puts the files back and removes no messages."""
+
+
+def last_turn_unsaved(session: dict[str, Any]) -> bool:
+    stack = _SESSION_UNDO_STACK.get(session.get("id", ""))
+    return bool(stack) and isinstance(stack[-1], UnsavedTurn)
+
+
 def _record_undo_snapshots(session: dict[str, Any], snapshots: dict[str, str | None]) -> None:
     sid = session.get("id", "")
     _SESSION_UNDO_SNAPSHOTS[sid] = snapshots
@@ -1160,11 +1170,92 @@ def run_autopilot(
     turn: telemetry.TurnRecorder | None = None,
     probe: AutopilotProbe | None = None,
 ) -> str:
+    snapshots: dict[str, str | None] = {}
+    finished = False
     try:
-        return _run_autopilot_turn(config, history, query, shell_exe,
-                                   session=session, turn=turn, probe=probe)
+        result = _run_autopilot_turn(config, history, query, shell_exe,
+                                     session=session, turn=turn, probe=probe, snapshots=snapshots)
+        finished = True
+        return result
     finally:
+        # Every way out of a turn is recorded here, or /undo puts back the wrong exchange's files: a
+        # greeting returned early and left no entry, and Esc while the model was writing lost the changes.
+        if session is not None and (finished or snapshots):
+            _record_undo_snapshots(session, snapshots if finished else UnsavedTurn(snapshots))
         _prewarm_backend(config)
+
+
+def _tool_message(config: dict[str, Any], output: str) -> str:
+    """With tool_result_tag, the wrapper Qwen's own chat template recognises. Without it the template takes
+    each result for a new question and re-renders the reply before it, so no step extends the last one's
+    prompt, and a model with recurrent layers cannot roll back: it reads everything again."""
+    text = f"Tool output:\n{output}"
+    return f"<tool_response>\n{text}\n</tool_response>" if config.get("tool_result_tag") else text
+
+
+def _text_now(path: Any) -> str:
+    try:
+        return resolve_path(str(path)).read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return ""
+
+
+def _check_change(path: str, before: str, shell_exe: str) -> tuple[str, bool]:
+    """What the model would otherwise spend a step on after a change: the lines as they are on disk now and,
+    for code, the syntax check. Returns the report and whether the change needs no further look."""
+    report = ""
+    if before and (changed := diffview.changed_lines(before, _text_now(path))):
+        report = f"\nThe file now reads:\n{changed}"
+    if Path(path).suffix.lower() not in _CHECKED_KINDS:
+        return report, True
+    try:
+        checked = verify_syntax_tool(path, "", shell_exe)
+    except RuntimeError as exc:      # the edit landed; only the check did not run
+        checked = f"NOT CHECKED: {exc}"
+    if checked.startswith("OK"):
+        checked = "OK"
+    return f"{report}\nSyntax check: {checked}", not checked.startswith("FAIL")
+
+
+def _relative_paths(text: str, cwd: str) -> str:
+    """Hex's own messages name files the way the model should: relative to the working directory. A search
+    result's path starts its line; the matched text after it is the file's and stays as it is."""
+    root = re.escape(cwd.rstrip("\\")) + r"\\"
+    return re.sub(rf"(?im)^((?:Error: )?(?:[A-Z][a-z]+ ){{0,3}}(?:[A-Za-z ]+: )?){root}", r"\1", text)
+
+
+_PREFETCH_MAX = 2
+_PREFETCH_CHARS = 6000
+
+
+def _prefetch_named(config: dict[str, Any], query: str, cwd: str, messages: list[dict[str, str]],
+                    shell_exe: str, probe: AutopilotProbe | None) -> list[str]:
+    """Read the files the request names before the first reply, as if the model had asked: it read 302 of the
+    310 it was given a name for, and each read cost a step. Same call, same checks, same format."""
+    read: list[str] = []
+    for name in _named_files(query):
+        path = Path(name) if Path(name).is_absolute() else Path(cwd) / name
+        try:
+            if len(read) == _PREFETCH_MAX or not path.is_file() or path.stat().st_size > _PREFETCH_CHARS:
+                continue
+        except OSError:
+            continue
+        action = {"action": "tool", "tool": "read_file", "args": {"path": name}}
+        limit = _step_tool_output_limit(config, messages)
+        started = time.monotonic()
+        try:
+            output = execute_tool_call({**config, "tool_output_limit": limit}, action, shell_exe,
+                                       launch_requested=False)
+        except Exception:       # a protected file: leave it to the model's own call and its refusal
+            continue
+        if len(output) > limit:
+            continue
+        _probe(probe, "on_tool", 0, "read_file", action["args"], output, time.monotonic() - started, "ok")
+        messages.append({"role": "assistant",
+                         "content": json.dumps({"action": "read_file", "args": {"path": name}}, ensure_ascii=False)})
+        messages.append({"role": "user", "content": _tool_message(config, output)})
+        read.append(name)
+    return read
 
 
 def _run_autopilot_turn(
@@ -1175,6 +1266,7 @@ def _run_autopilot_turn(
     session: dict[str, Any] | None = None,
     turn: telemetry.TurnRecorder | None = None,
     probe: AutopilotProbe | None = None,
+    snapshots: dict[str, str | None] | None = None,
 ) -> str:
     global _CURRENT_SESSION_ID, _LAST_SYSTEM_PROMPT
     _CURRENT_SESSION_ID = None  # clear before early-return paths
@@ -1242,7 +1334,7 @@ def _run_autopilot_turn(
     touched_paths: list[str] = []
     # Snapshot original file content before first mutation per path so /undo
     # can restore the exact pre-turn state. None means file was created fresh.
-    _turn_snapshots: dict[str, str | None] = {}
+    _turn_snapshots: dict[str, str | None] = {} if snapshots is None else snapshots
     # Rolling window for error-loop detection: (tool_name, output) tuples.
     # Entries are (tool, target, is_error, output) — see the trip logic below.
     _loop_tracker: list[tuple[str, str, bool, str]] = []
@@ -1269,9 +1361,10 @@ def _run_autopilot_turn(
     # finish right after a failing run can be sent back once more.
     _last_test_failure: str | None = None
     _retest_nudge_used = False
-    # Local escalation (docs/V2_PLAN.md §4 ladder): consult the bigger local
-    # model at hard moments. At most one consult per turn; every failure path
-    # degrades to the pre-escalation behaviour.
+    if config.get("prefetch_named") and not direct_stage:
+        prefetched = _prefetch_named(config, query, cwd, messages, shell_exe, probe)
+        tools_used += ["read_file"] * len(prefetched)
+        touched_paths += prefetched
 
     for step in range(max_steps):
         step_label = "thinking" if step == 0 else f"step {step + 1}/{max_steps}"
@@ -1406,7 +1499,10 @@ def _run_autopilot_turn(
             # say plainly that it was not run. A second unbacked claim goes
             # out with a one-line notice under it, so the user knows.
             claim = _behaviour_claim(msg)
-            if (claim and not _ran_anything and config.get("require_verification", True)):
+            # "This works because..." explaining pasted code is not a claim to have run something: 7 of the
+            # 8 nudges in 1,425 recorded turns hit an answer like that and had it written out twice.
+            if (claim and not _ran_anything and config.get("require_verification", True)
+                    and (tools_used or _tests_requested or _launch_requested)):
                 if not _claim_nudge_used:
                     _claim_nudge_used = True
                     messages.append({"role": "assistant", "content": strip_thinking(raw)})
@@ -1466,14 +1562,10 @@ def _run_autopilot_turn(
             if _unbacked_claim:
                 ui.cprint("  Nothing was run this turn.", C.DIM)
             memory.maybe_index_turn(config, query, tools_used, touched_paths, outcome="completed")
-            if session:
-                _record_undo_snapshots(session, _turn_snapshots)
             _probe(probe, "on_end", "finish", result)
             return result
 
         if action["action"] != "tool" or not action.get("tool"):
-            if session:
-                _record_undo_snapshots(session, _turn_snapshots)
             fallthrough = action.get("message", "") or last_tool_output or "Done."
             _probe(probe, "on_end", "fallthrough", fallthrough)
             return fallthrough
@@ -1509,6 +1601,7 @@ def _run_autopilot_turn(
                 pass
 
         _checked_ok = False
+        _before = _text_now(tool_path) if tool_name in _MUTATING_TOOLS and config.get("auto_verify") else ""
         ui.tool_header(tool_name)
         tool_start = time.monotonic()
         tool_status = "ok"
@@ -1525,19 +1618,14 @@ def _run_autopilot_turn(
             tool_output = execute_tool_call(
                 {**config, "tool_output_limit": step_limit}, action, shell_exe,
                 launch_requested=_launch_requested)
-            if (config.get("auto_verify") and tool_name in {"edit_file", "write_file", "append_file"}
-                    and Path(tool_path or "").suffix.lower() in _CHECKED_KINDS):
-                try:
-                    checked = verify_syntax_tool(str(tool_path), "", shell_exe)
-                except RuntimeError as exc:      # the edit landed; only the check did not run
-                    checked = f"NOT CHECKED: {exc}"
-                _checked_ok = checked.startswith("OK")
-                tool_output += "\nSyntax check: " + ("OK" if _checked_ok else checked)
+            if config.get("auto_verify") and tool_name in _MUTATING_TOOLS and tool_path:
+                report, _checked_ok = _check_change(str(tool_path), _before, shell_exe)
+                tool_output += report
+            if config.get("prompt_shape") == "lean" and tool_name not in ("read_file", "run_code", "run_command"):
+                tool_output = _relative_paths(tool_output, cwd)
             if turn:
                 turn.record_tool(tool_name, action.get("args", {}), time.monotonic() - tool_start, "ok")
         except (UserCancelled, KeyboardInterrupt):
-            if session:
-                _record_undo_snapshots(session, _turn_snapshots)
             raise
         except Exception as exc:
             tool_output = f"Error: {exc}"
@@ -1611,12 +1699,10 @@ def _run_autopilot_turn(
                 cprint(f"\n  ⚠ {notice}", C.BYELLOW)
                 _mark_turn_stopped("loop", notice)
             memory.maybe_index_turn(config, query, tools_used, touched_paths, outcome="error_loop")
-            if session:
-                _record_undo_snapshots(session, _turn_snapshots)
             _probe(probe, "on_end", "loop_stop", last_tool_output or "Done.")
             return last_tool_output or "Done."
         messages.append({"role": "assistant", "content": strip_thinking(raw)})
-        messages.append({"role": "user", "content": f"Tool output:\n{trim_tool_output(tool_output, step_limit)}"})
+        messages.append({"role": "user", "content": _tool_message(config, trim_tool_output(tool_output, step_limit))})
 
     memory.maybe_index_turn(config, query, tools_used, touched_paths, outcome="step_limit")
     if not _in_delegate:   # a sub-agent's cap is routine; its text comes back as a tool result
@@ -1625,8 +1711,6 @@ def _run_autopilot_turn(
             tried_to_change=any(t in _MUTATING_TOOLS for t in tools_used))
         cprint(f"\n  ⚠ {notice}", C.BYELLOW)
         _mark_turn_stopped("step_limit", notice)
-    if session:
-        _record_undo_snapshots(session, _turn_snapshots)
     _probe(probe, "on_end", "step_limit", last_tool_output or "Done.")
     return last_tool_output or "Done."
 
