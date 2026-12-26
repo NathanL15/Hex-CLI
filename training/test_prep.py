@@ -8,7 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from training.prep import clean_run, failed  # noqa: E402
+from training.prep import clean_run, failed, without_notes  # noqa: E402
 
 
 def run(*steps: tuple[dict, str]) -> list[dict]:
@@ -55,6 +55,26 @@ def test_a_nested_message_is_written_in_the_documented_form() -> None:
 
 def test_an_answer_that_only_describes_an_action_is_dropped() -> None:
     assert actions(run(({"action": "finish", "message": 'I will fix it. {"action":"edit_file"}'}, "fix it"))) == []
+
+
+def test_a_note_is_kept_and_does_not_hide_a_repeat() -> None:
+    good, why = clean_run(run(({"note": "a  look", **READ}, "q"), ({"note": "again", **READ}, "Tool output:\nx"),
+                              ({"note": "x is y", **DONE}, "Tool output:\nx")))
+    assert [json.loads(e["completion"])["note"] for e in good] == ["a look", "x is y"] and why["repeated"] == 1
+    assert good[0]["completion"].startswith('{"note":"a look","action"')
+
+
+def test_without_notes_is_the_lean_prompt_exactly() -> None:
+    from hexcli import prompts
+    fill = {"date": "d", "cwd": "c", "max_steps": 15}
+    note = {"messages": [{"role": "system", "content": prompts._NOTE_TEMPLATE.format(**fill)},
+                         {"role": "user", "content": 'say {"note":"mine"}'},
+                         {"role": "assistant", "content": json.dumps({"note": "n", **READ})},
+                         {"role": "user", "content": "Tool output:\nx"}], "completion": json.dumps({"note": "n", **DONE})}
+    lean = without_notes(note)
+    assert lean["messages"][0]["content"] == prompts._LEAN_TEMPLATE.format(**fill)
+    assert lean["messages"][1] == note["messages"][1] and '"note"' not in lean["messages"][2]["content"]
+    assert json.loads(lean["completion"]) == DONE
 
 
 def test_steps_naming_the_machine_are_dropped() -> None:

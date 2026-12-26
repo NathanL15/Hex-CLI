@@ -22,12 +22,45 @@ MACHINE = ("hexeval", "administrator", ".shellai")
 
 def canonical(completion: str) -> tuple[dict, str]:
     obj = json.loads(completion)
+    note = {"note": " ".join(str(obj["note"]).split())} if str(obj.get("note") or "").strip() else {}
     if obj.get("action") == "finish":
         args = obj.get("args") if isinstance(obj.get("args"), dict) else {}
         obj = {"action": "finish", "message": str(obj.get("message") or args.get("message") or "").strip()}
     else:
         obj = {"action": obj["action"], "args": obj.get("args") or {}}
+    obj = {**note, **obj}
     return obj, json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
+
+
+def without_notes(example: dict) -> dict:
+    """The same example in the shape that has no note: the matched half of a comparison."""
+    from hexcli import prompts
+    head = lambda t: t.split("\n", 1)[0]  # noqa: E731
+    assert head(prompts._NOTE_TEMPLATE) == head(prompts._LEAN_TEMPLATE)
+
+    def bare(text: str) -> str:
+        try:
+            obj, end = json.JSONDecoder(strict=False).raw_decode(text)
+        except ValueError:
+            return text
+        if not isinstance(obj, dict) or "note" not in obj:
+            return text
+        obj.pop("note")
+        return json.dumps(obj, ensure_ascii=False, separators=(",", ":")) + text[end:]
+
+    lean, note = prompts._LEAN_TEMPLATE.split("\n"), prompts._NOTE_TEMPLATE.split("\n")
+    extra = next(x for x in note if x.startswith('"note" comes first'))
+    messages = []
+    for m in example["messages"]:
+        text = m["content"]
+        if m["role"] == "system":
+            assert text.count(extra + "\n") == 1, "not recorded with notes"
+            text = text.replace(extra + "\n", "").replace('{"note":"...","action"', '{"action"')
+        elif m["role"] == "assistant":
+            text = bare(text)
+        messages.append({**m, "content": text})
+    assert len(lean) + 1 == len(note)
+    return {**example, "messages": messages, "completion": bare(example["completion"])}
 
 
 def failed(result: str) -> bool:
@@ -42,6 +75,7 @@ def clean_run(steps: list[dict]) -> tuple[list[dict], collections.Counter]:
     seen = set()
     for i, e in enumerate(steps):
         obj, text = canonical(e["completion"])
+        call = json.dumps({k: v for k, v in obj.items() if k != "note"}, ensure_ascii=False, separators=(",", ":"))
         after = steps[i + 1]["messages"][-1]["content"] if i + 1 < len(steps) else ""
         everything = (text + json.dumps(e["messages"][1:], ensure_ascii=False)).lower()
         if obj["action"] == "finish" and after:
@@ -50,7 +84,7 @@ def clean_run(steps: list[dict]) -> tuple[list[dict], collections.Counter]:
             reason = "no answer in it"
         elif failed(after):
             reason = "call failed"
-        elif text in seen:
+        elif call in seen:
             reason = "repeated"
         elif any(w in everything for w in MACHINE):
             reason = "names the machine"
@@ -59,7 +93,7 @@ def clean_run(steps: list[dict]) -> tuple[list[dict], collections.Counter]:
             out.append({**e, "completion": text})
         if obj["action"] in EDITS and not failed(after):
             seen = {t for t in seen if not t.startswith(RERUNS)}      # running it again is now the right step
-        seen.add(text)
+        seen.add(call)
         why[reason or "kept"] += 1
     return out, why
 
