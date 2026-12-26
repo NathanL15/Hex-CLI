@@ -31,7 +31,7 @@ import time
 import urllib.error
 from typing import Any
 
-from hexcli import memory, ui
+from hexcli import geniex, memory, ui
 from hexcli.http_client import http_json_request
 from hexcli.ui import C
 
@@ -281,6 +281,8 @@ def openai_chat(
         payload["response_format"] = {"type": "json_object"}
     if _agent()._CURRENT_SESSION_ID is not None:
         payload["session_id"] = _agent()._CURRENT_SESSION_ID
+    if config.get("geniex"):
+        payload = geniex.shape(config, payload)
     resp = http_json_request(
         f"{base_url}/chat/completions", payload,
         {"Authorization": f"Bearer {api_key}"}, int(config["timeout_seconds"])
@@ -325,6 +327,8 @@ def _openai_stream_chat(
         payload["response_format"] = {"type": "json_object"}
     if _agent()._CURRENT_SESSION_ID is not None:
         payload["session_id"] = _agent()._CURRENT_SESSION_ID
+    if config.get("geniex"):
+        payload = geniex.shape(config, payload)
     body = json.dumps(payload).encode("utf-8")
     req = urllib.request.Request(url, data=body, method="POST")
     req.add_header("Content-Type", "application/json")

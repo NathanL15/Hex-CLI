@@ -6,6 +6,10 @@ the Hexagon NPU, not single-run anecdotes.
 
 ## Unreleased
 
+- Qwen3.5-4B can run on the NPU through GenieX 0.14 (`HEX_RUNTIME=geniex`).
+  Off by default, and the installer does not fetch it yet. Hex runs its own
+  copy on port 11436 and does itself what npurun does to a request: the JSON
+  reminder, dropping the oldest messages past the budget, the reply cap.
 - `/handoff` leaves the session for Claude Code in
   `.shellai/handoff-to-claude.md`: requests and answers, every changed file as
   a diff against its state before the session, other files changed meanwhile,

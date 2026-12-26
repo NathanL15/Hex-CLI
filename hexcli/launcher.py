@@ -447,6 +447,32 @@ def run_npurun_path() -> int:
     ).returncode
 
 
+def run_geniex_path() -> int:
+    """Qwen3.5 through GenieX (`HEX_RUNTIME=geniex`), the same shape as above."""
+    from . import geniex
+    exe = geniex.find_exe()
+    if not exe.exists():
+        return _fail("GenieX was not found.", f"Expected at {exe}")
+    if not geniex.model_ok():
+        return _fail(f"The model {geniex.model_name()} was not found.", f"Expected under {geniex.data_dir()}")
+    config = geniex.write_config()
+    settings = json.loads(config.read_text(encoding="utf-8"))
+    if not geniex.is_up():
+        print(f"  {dim('starting the model server')}", flush=True)
+        geniex.start(settings["geniex"]["context"])
+        deadline = time.time() + 60
+        while not geniex.is_up():
+            if time.time() > deadline:
+                return _fail("The model server did not start within 60 s.", f"Log: {geniex.log_path()}")
+            time.sleep(0.5)
+        if not geniex.load_model(settings):
+            return _fail("The model did not load.", f"Log: {geniex.log_path()}")
+    return subprocess.run(
+        [sys.executable, "-m", "hexcli.agent", "--config", str(config), *sys.argv[1:]],
+        env=_agent_env(),
+    ).returncode
+
+
 def _agent_env() -> dict[str, str]:
     """The server environment plus the path of THIS package, so the child
     runs the same code as the launcher. `python -m hexcli.agent` resolves
@@ -480,6 +506,9 @@ def main() -> int:
     # The NPU path is the product (CLAUDE.md §3): a missing prerequisite is
     # reported with the fix, never silently substituted.
     try:
+        from . import geniex
+        if geniex.selected():
+            return run_geniex_path()
         if not _npurun_ready():
             return _fail("npurun or the QAIRT SDK was not found.", "Run  hexcli --doctor  for the fix.")
         return run_npurun_path()
