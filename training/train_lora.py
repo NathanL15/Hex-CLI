@@ -21,6 +21,7 @@ import random
 import shutil
 import sys
 import time
+import zlib
 from pathlib import Path
 
 HINT = ("You must respond with valid JSON only. Do not include explanations, prose, code fences, "
@@ -171,9 +172,8 @@ def main() -> int:
     tok = AutoTokenizer.from_pretrained(args.base)
     opening = NO_THINK if "enable_thinking" in (tok.chat_template or "") else ""
     rows = [json.loads(x) for p in args.data for x in Path(p).read_text(encoding="utf-8").splitlines() if x.strip()]
-    fams = sorted({r.get("family") or r["task"] for r in rows})
-    rng.shuffle(fams)
-    held = set(fams[:int(len(fams) * args.dev)])
+    # Chosen by name, so a family is held back in every data set or in none and dev losses can be compared.
+    held = {f for f in (r.get("family") or r["task"] for r in rows) if zlib.crc32(f.encode()) % 1000 < args.dev * 1000}
     train, long = encode([r for r in rows if (r.get("family") or r["task"]) not in held], tok, args.max_len, opening)
     dev, _ = encode([r for r in rows if (r.get("family") or r["task"]) in held], tok, args.max_len, opening)
     print(f"{len(rows)} examples, {len(train)} train, {len(dev)} dev, {long} too long; "

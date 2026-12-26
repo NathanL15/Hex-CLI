@@ -61,6 +61,16 @@ def test_steps_naming_the_machine_are_dropped() -> None:
     assert actions(run((DONE, r"C:\Temp\hexeval_ab12\a.txt"))) == []
 
 
+def test_running_again_after_an_edit_is_kept_and_a_plain_repeat_is_not() -> None:
+    run, edit = '{"action":"run_code","args":{"path":"a.py"}}', '{"action":"edit_file","args":{"path":"a.py","old_string":"a","new_string":"b"}}'
+    read, done = '{"action":"read_file","args":{"path":"a.py"}}', '{"action":"finish","message":"ok"}'
+    acts = [read, run, edit, run, run, read, done]
+    steps = [{"step": i, "completion": a, "messages": [{"role": "system", "content": "s"}, {"role": "user", "content": "x"}]}
+             for i, a in enumerate(acts)]
+    assert [json.loads(e["completion"])["action"] for e in clean_run(steps)[0]] == \
+        ["read_file", "run_code", "edit_file", "run_code", "finish"]
+
+
 def test_wrapped_error_is_a_failed_call() -> None:
     assert failed("<tool_response>\nTool output:\nError: no such file\n</tool_response>")
     assert not failed("<tool_response>\nTool output:\nfine\n</tool_response>")

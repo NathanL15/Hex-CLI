@@ -15,6 +15,8 @@ import collections
 import json
 from pathlib import Path
 
+EDITS = ("edit_file", "write_file", "append_file")
+RERUNS = ('{"action":"run_code"', '{"action":"run_command"')
 MACHINE = ("hexeval", "administrator", ".shellai")
 
 
@@ -55,6 +57,8 @@ def clean_run(steps: list[dict]) -> tuple[list[dict], collections.Counter]:
         else:
             reason = ""
             out.append({**e, "completion": text})
+        if obj["action"] in EDITS and not failed(after):
+            seen = {t for t in seen if not t.startswith(RERUNS)}      # running it again is now the right step
         seen.add(text)
         why[reason or "kept"] += 1
     return out, why

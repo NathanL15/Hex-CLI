@@ -1631,6 +1631,8 @@ def _run_autopilot_turn(
             raise
         except Exception as exc:
             tool_output = f"Error: {exc}"
+            if config.get("prompt_shape") == "lean":
+                tool_output = _relative_paths(tool_output, cwd)
             tool_status = "error"
             ui.tool_error(str(exc))
             if turn:
