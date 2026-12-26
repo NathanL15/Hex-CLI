@@ -147,7 +147,8 @@ def used_capability(*caps: str) -> VerifyFn:
 def verified_after_mutation() -> VerifyFn:
     """After the LAST successful file mutation there must be a successful
     observation (run/read/check) — the protocol-neutral form of 'confirmed
-    the fix instead of assuming it'."""
+    the fix instead of assuming it'. With `auto_verify` (3.0) Hex checks an
+    edit itself, and the result of the edit says so."""
     def _verify(_s: Path, trace: Trace) -> tuple[bool, str]:
         last_mut = -1
         for i, t in enumerate(trace.tool_calls):
@@ -155,6 +156,8 @@ def verified_after_mutation() -> VerifyFn:
                 last_mut = i
         if last_mut == -1:
             return False, f"no successful file mutation occurred; tools_used={trace.tools_used}"
+        if "Syntax check: OK" in str(trace.tool_calls[last_mut].output):
+            return True, "checked by Hex after the final mutation"
         for t in trace.tool_calls[last_mut + 1:]:
             if t.tool in CAPABILITIES["verify"] and t.status == "ok":
                 return True, "verified after the final mutation"

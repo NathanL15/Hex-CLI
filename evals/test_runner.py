@@ -573,6 +573,10 @@ def test_verified_after_mutation_ordering() -> None:
     assert not ok, "verification BEFORE the mutation must not count"
     t.tool_calls.append(ToolCall(2, "shell", {"command": "python a.py"}, "ok", 0.1, "ok"))
     assert ck.verified_after_mutation()(Path("."), t)[0]
+    t.tool_calls = t.tool_calls[1:2]
+    assert not ck.verified_after_mutation()(Path("."), t)[0]
+    t.tool_calls[0].output = "Edited a.py\n\nSyntax check: OK"
+    assert ck.verified_after_mutation()(Path("."), t)[0]
 
 
 def test_ran_file_and_linter_inspect_command_content() -> None:
