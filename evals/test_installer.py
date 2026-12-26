@@ -57,25 +57,12 @@ def test_install_ps1_references_only_existing_repo_files() -> None:
         assert (REPO / name).exists(), f"install.ps1 relies on missing repo file: {name}"
 
 
-def test_installer_and_launcher_agree_on_binary_name() -> None:
-    """install.ps1 downloads npurun-arm64.exe; the launcher must look for the
-    same filename, or the installed binary is invisible at launch."""
-    ps_text = INSTALL_PS1.read_text(encoding="utf-8")
-    py_text = (REPO / "hexcli" / "launcher.py").read_text(encoding="utf-8")
-    assert "npurun-arm64.exe" in ps_text
-    from hexcli import paths
-    assert paths.NPURUN_ASSET == "npurun-arm64.exe"
-    assert "paths.NPURUN_ASSET" in py_text or "npurun-arm64.exe" in py_text
-
-
-def test_installer_and_launcher_agree_on_qairt_layout() -> None:
-    """Both sides must validate the same three QAIRT subdirectories — the
-    exact trio whose absence causes the silent DLL/stack-overrun crashes."""
-    ps_text = INSTALL_PS1.read_text(encoding="utf-8")
-    py_text = (REPO / "hexcli" / "launcher.py").read_text(encoding="utf-8")
-    for marker in ("aarch64-windows-msvc", "hexagon-v73"):
-        assert marker in ps_text, f"install.ps1 no longer checks {marker}"
-        assert marker in py_text, f"launcher.py no longer checks {marker}"
+def test_installer_leaves_runtime_and_model_to_the_package() -> None:
+    """One place knows the versions, addresses and checksums."""
+    text = INSTALL_PS1.read_text(encoding="utf-8")
+    assert "hexcli.geniex_setup" in text and '"--yes"' in text
+    for gone in ("QAIRT", "npurun", "github.com", "gguf"):
+        assert gone not in text, f"install.ps1 mentions {gone} again"
 
 
 # ---------------------------------------------------------------------------
@@ -180,15 +167,6 @@ def test_find_qairt_compares_versions_numerically() -> None:
         assert found == stack / "QAIRT_2.100.0", f"got {found}"
 
 
-def test_installer_also_sorts_qairt_numerically() -> None:
-    """install.ps1 does the same discovery in PowerShell; both sides had the
-    identical Sort-Object Name bug, so pin the fix in both languages."""
-    ps_text = INSTALL_PS1.read_text(encoding="utf-8")
-    assert "Sort-Object Name -Descending" not in ps_text, \
-        "install.ps1 is back to lexicographic SDK ordering"
-    assert "Get-QairtVersionKey" in ps_text
-
-
 def test_find_qairt_none_when_nothing_valid() -> None:
     with tempfile.TemporaryDirectory() as tmp:
         stack = Path(tmp) / "stack"
@@ -242,27 +220,10 @@ def test_rewind_runtime_needs_both_new_sdk_and_new_npurun() -> None:
 # The required fork build (launcher.REQUIRED_NPURUN) and where it comes from
 # ---------------------------------------------------------------------------
 
-def test_installer_reads_required_npurun_from_launcher() -> None:
-    """install.ps1 keeps no copy of the required fork version: it parses
-    launcher.py's REQUIRED_NPURUN line with this exact pattern. The pattern
-    must still appear in the installer and still match the line."""
-    import re
-    pattern = r"REQUIRED_NPURUN\s*=\s*\((\d+),\s*(\d+),\s*(\d+)\)"
-    ps_text = INSTALL_PS1.read_text(encoding="utf-8")
-    py_text = (REPO / "hexcli" / "launcher.py").read_text(encoding="utf-8")
-    assert pattern in ps_text, "install.ps1 no longer parses REQUIRED_NPURUN with the shared pattern"
-    m = re.search(pattern, py_text)
-    assert m, "launcher.py's REQUIRED_NPURUN line no longer has the shape the installer parses"
-    assert tuple(int(g) for g in m.groups()) == tuple(launcher.REQUIRED_NPURUN)
-
-
-def test_binary_comes_from_the_fork_everywhere() -> None:
-    """Installer, updater and launcher all point at the fork's releases —
-    a Hex CLI release carries no binary any more."""
-    from hexcli import distribution
-    ps_text = INSTALL_PS1.read_text(encoding="utf-8")
-    assert "api.github.com/repos/NathanL15/npurun/releases" in ps_text
-    assert "repos/NathanL15/Hex-CLI/releases" not in ps_text
+def test_the_older_binary_comes_from_the_fork() -> None:
+    """A Hex CLI release carries no npurun binary."""
+    from hexcli import distribution, paths
+    assert paths.NPURUN_ASSET == distribution._NPURUN_ASSET == "npurun-arm64.exe"
     assert "repos/NathanL15/npurun/releases" in distribution._GITHUB_API
     assert launcher.NPURUN_RELEASES.startswith("https://github.com/NathanL15/npurun")
 
@@ -319,8 +280,7 @@ TESTS = [
     test_rewind_runtime_needs_both_new_sdk_and_new_npurun,
     test_install_ps1_parses_as_valid_powershell,
     test_install_ps1_references_only_existing_repo_files,
-    test_installer_and_launcher_agree_on_binary_name,
-    test_installer_and_launcher_agree_on_qairt_layout,
+    test_installer_leaves_runtime_and_model_to_the_package,
     test_find_npurun_prefers_cargo_build,
     test_find_npurun_falls_back_to_downloaded_binary,
     test_find_npurun_returns_none_when_absent,
@@ -328,10 +288,8 @@ TESTS = [
     test_find_qairt_invalid_env_falls_through_to_stack,
     test_find_qairt_picks_newest_valid_install,
     test_find_qairt_compares_versions_numerically,
-    test_installer_also_sorts_qairt_numerically,
     test_find_qairt_none_when_nothing_valid,
-    test_installer_reads_required_npurun_from_launcher,
-    test_binary_comes_from_the_fork_everywhere,
+    test_the_older_binary_comes_from_the_fork,
     test_find_npurun_skips_a_build_older_than_required,
     test_npurun_outdated_compares_against_required,
 ]

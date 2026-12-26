@@ -82,10 +82,17 @@ def _generated_defaults(path: Path) -> bool:
             or (chosen == ("openai", "qwen3-4b") and base == "http://127.0.0.1:11435/v1"))
 
 
+def npurun_model_dir() -> Path:
+    return Path(os.environ.get("LOCALAPPDATA", "")) / "npurun" / "models" / "qwen3-4b-instruct-2507"
+
+
 def default_config_path() -> Path:
     """What `hexcli` loads without --config: the launcher's config, so both
     commands use the same server, unless the user config names another one."""
+    from . import geniex
     user, runtime = user_config_path(), runtime_config_path()
+    if geniex.selected() and geniex.config_path().exists():
+        runtime = geniex.config_path()
     if runtime.exists() and (not user.exists() or _generated_defaults(user)):
         return runtime
     return user

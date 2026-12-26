@@ -186,7 +186,6 @@ def test_the_launcher_and_doctor_name_what_is_missing() -> None:
         assert launcher.main() == 1
         checks = doctor.check_geniex()
         assert checks[0].status == doctor.FAIL and "not found" in checks[0].detail
-    assert not geniex.selected()
 
 
 def test_the_repl_restarts_geniex() -> None:

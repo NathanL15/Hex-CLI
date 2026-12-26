@@ -6,6 +6,7 @@ All logic is stdlib only.
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import urllib.request
@@ -95,7 +96,7 @@ def _git_pull(install_dir: Path) -> bool:
 # ---------------------------------------------------------------------------
 
 def update(install_dir: Path | None = None) -> int:
-    """Pull the latest source and refresh the npurun binary.
+    """Pull the latest source, then the runtime and the model.
 
     Returns an exit code (0 = success, 1 = partial failure, 2 = hard failure).
     """
@@ -109,9 +110,23 @@ def update(install_dir: Path | None = None) -> int:
         _git_pull(install_dir)
     else:
         _print("Installed as a package; update the code with:\n"
-               "    pip install --upgrade git+https://github.com/NathanL15/Hex-CLI")
+               "    pip install --upgrade hexcli")
 
-    # 2. Fetch the fork's latest release metadata from GitHub.
+    # 2. The runtime and the model the launcher will use.
+    from . import geniex, geniex_setup
+    if os.environ.get("HEX_RUNTIME", "").strip().lower() != "npurun":
+        done = geniex_setup.ensure(geniex_setup.ask_on_console)
+        if done:
+            _print("GenieX and the model are current.")
+        if geniex.selected():
+            return 0 if done else 1
+    return _update_npurun()
+
+
+def _update_npurun() -> int:
+    """The older runtime, for whoever still uses it."""
+    from . import paths
+    # 1. Fetch the fork's latest release metadata from GitHub.
     _print("Checking the latest npurun release...")
     try:
         release = _fetch_latest_release()
@@ -133,7 +148,7 @@ def update(install_dir: Path | None = None) -> int:
             _print(f"npurun {ln.version_str(have_version)} at {have} is current.")
             return 0
 
-    # 3. Download the npurun binary if a matching asset exists.
+    # 2. Download the npurun binary if a matching asset exists.
     url = _find_asset_url(release, _NPURUN_ASSET)
     if not url:
         _print(f"{tag} has no {_NPURUN_ASSET} asset; binary update skipped.")
@@ -220,11 +235,16 @@ def first_run_check(install_dir: Path | None = None) -> None:
     from . import paths
     hints: list[str] = []
 
-    # npurun: the launcher's own search (source build, downloaded binary, PATH).
-    ln = _launcher()
-    found = ln.find_npurun_exe() if ln is not None else None
-    if found is None and not (shutil.which("npurun") or shutil.which("npurun.exe")):
-        hints.append("  npurun not found. Run:  hexcli --update")
+    from . import geniex
+    if geniex.selected():
+        if not (geniex.find_exe().exists() and geniex.model_ok()):
+            hints.append("  The model is not installed. Run:  hexcli --update")
+    else:
+        # npurun: the launcher's own search (source build, downloaded binary, PATH).
+        ln = _launcher()
+        found = ln.find_npurun_exe() if ln is not None else None
+        if found is None and not (shutil.which("npurun") or shutil.which("npurun.exe")):
+            hints.append("  npurun not found. Run:  hexcli --update")
 
     # ONNX embedding model for memory.
     if not paths.embedding_model_path().exists():

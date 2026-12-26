@@ -5,9 +5,7 @@
 
 .DESCRIPTION
     Walks the full setup: ARM64 + Python 3.11+ checks, pip dependencies,
-    QAIRT SDK discovery (with guided download instructions if absent — the
-    SDK cannot be redistributed), the prebuilt npurun ARM64 binary from the
-    fork's GitHub Releases (github.com/NathanL15/npurun), the Qwen3-4B model bundle pull (~2.5 GB), config
+    Qualcomm's GenieX runtime and the Hex model (2.7 GB together), config
     scaffold, Start Menu shortcut, and a final `hexcli --doctor` check.
 
     Every step that finds its work already done skips it, so re-running
@@ -21,14 +19,10 @@
     Skip creating the Start Menu shortcut.
 
 .PARAMETER PullModel
-    Pull the model bundle without asking (useful for unattended installs).
+    Install GenieX and the model without asking (for unattended installs).
 
 .PARAMETER SkipModel
-    Never pull the model bundle, even interactively.
-
-.PARAMETER NpurunVersion
-    Override the npurun release tag to download (e.g. "v0.2.3") from
-    github.com/NathanL15/npurun/releases. Default: "latest".
+    Install neither GenieX nor the model.
 
 .EXAMPLE
     Set-Location Hex-CLI
@@ -39,8 +33,7 @@ param(
     [string]  $InstallDir    = $PSScriptRoot,
     [switch]  $NoStartMenu,
     [switch]  $PullModel,
-    [switch]  $SkipModel,
-    [string]  $NpurunVersion = "latest"
+    [switch]  $SkipModel
 )
 
 Set-StrictMode -Version Latest
@@ -143,182 +136,29 @@ if ($LASTEXITCODE -eq 0) {
 }
 
 # ---------------------------------------------------------------------------
-# 4. QAIRT SDK (cannot be redistributed — discover or guide)
+# 4. The NPU runtime (Qualcomm's GenieX, 75 MB) and the model (2.6 GB).
+#    hexcli.geniex_setup downloads both, checks them and skips what is there.
 # ---------------------------------------------------------------------------
-Write-Step "Looking for the Qualcomm QAIRT SDK ..."
-
-function Test-QairtRoot {
-    param([string]$Root)
-    if (-not $Root) { return $false }
-    return (Test-Path (Join-Path $Root "lib\aarch64-windows-msvc")) -and
-           (Test-Path (Join-Path $Root "bin\aarch64-windows-msvc")) -and
-           (Test-Path (Join-Path $Root "lib\hexagon-v73\unsigned"))
-}
-
-function Get-QairtVersionKey {
-    # Name sort is wrong and quietly so: "QAIRT_2.9.0" sorts ABOVE
-    # "QAIRT_2.47.0", which would hand the launcher a stale SDK and cause the
-    # very DLL/stack-overrun failures this discovery exists to prevent.
-    param([string]$Name)
-    $digits = ($Name -replace "^QAIRT_", "") -split "\." | ForEach-Object {
-        $num = ($_ -replace "\D", "")
-        if ($num) { [int]$num } else { 0 }
-    }
-    while ($digits.Count -lt 4) { $digits += 0 }
-    return [version]::new($digits[0], $digits[1], $digits[2], $digits[3])
-}
-
-# Same rule as the launcher: the newest valid install under the stack folder
-# wins, so an old QNN_SDK_ROOT (pinned before 2.50 shipped) does not hide a
-# newer SDK. QNN_SDK_ROOT is used only when nothing newer is installed.
-$qairtRoot = $null
-$newest = $null
-$stack = "C:\Qualcomm\AIStack"
-if (Test-Path $stack) {
-    $cands = Get-ChildItem $stack -Directory -Filter "QAIRT_*" -ErrorAction SilentlyContinue |
-             Sort-Object { Get-QairtVersionKey $_.Name } -Descending
-    foreach ($c in $cands) {
-        if (Test-QairtRoot $c.FullName) { $newest = $c.FullName; break }
-    }
-}
-if ($env:QNN_SDK_ROOT -and (Test-QairtRoot $env:QNN_SDK_ROOT)) {
-    $envKey = Get-QairtVersionKey (Split-Path -Leaf $env:QNN_SDK_ROOT)
-    if ($newest -and ((Get-QairtVersionKey (Split-Path -Leaf $newest)) -gt $envKey)) {
-        $qairtRoot = $newest
-        Write-Warn "QNN_SDK_ROOT points at '$env:QNN_SDK_ROOT'; the launcher uses the newer $(Split-Path -Leaf $newest)."
-    } else {
-        $qairtRoot = $env:QNN_SDK_ROOT
-    }
+Write-Step "Checking the NPU runtime and the model ..."
+$modelOk = $false
+if ($SkipModel) {
+    Write-Warn "Skipped (-SkipModel)."
 } else {
-    if ($env:QNN_SDK_ROOT) {
-        Write-Warn "QNN_SDK_ROOT is set to '$env:QNN_SDK_ROOT' but lacks the expected"
-        Write-Warn "lib/bin aarch64-windows-msvc and lib/hexagon-v73/unsigned layout - ignoring it."
-    }
-    $qairtRoot = $newest
-}
-
-if ($qairtRoot) {
-    Write-Ok "QAIRT SDK: $qairtRoot"
-} else {
-    Write-Warn "QAIRT SDK not found. Qualcomm does not allow redistributing it, so this is"
-    Write-Warn "the one manual step. It is a single download + extract:"
-    Write-Host ""
-    Write-Host "      1. Sign in at https://qpm.qualcomm.com (free Qualcomm account)."
-    Write-Host "      2. Download 'Qualcomm AI Runtime (QAIRT) SDK' for Windows ARM64"
-    Write-Host "         (2.50 or newer; 2.47 works without KV prefix reuse)."
-    Write-Host "      3. Extract so that a folder like C:\Qualcomm\AIStack\QAIRT_2.50.0"
-    Write-Host "         contains lib\aarch64-windows-msvc, bin\aarch64-windows-msvc,"
-    Write-Host "         and lib\hexagon-v73\unsigned."
-    Write-Host "      4. Re-run this installer - it will pick the SDK up automatically."
-    Write-Host ""
-}
-
-# ---------------------------------------------------------------------------
-# 5. npurun binary (prebuilt, from the fork's GitHub Releases)
-# ---------------------------------------------------------------------------
-Write-Step "Looking for npurun ..."
-
-function Get-NpurunVersion {
-    # Same 5.1 trap as the Python probe: native stderr under 2>&1 can throw.
-    param([string]$Exe)
-    $out = try { & $Exe --version 2>&1 | Out-String } catch { "" }
-    if ($out -match "(\d+)\.(\d+)\.(\d+)") {
-        return [version]::new([int]$Matches[1], [int]$Matches[2], [int]$Matches[3])
-    }
-    return $null
-}
-
-# The build this Hex CLI is written for lives in launcher.py (REQUIRED_NPURUN);
-# read it there rather than keeping a second copy that drifts.
-$requiredNpurun = $null
-$launcherText = Get-Content (Join-Path $InstallDir "launcher.py") -Raw
-if ($launcherText -match "REQUIRED_NPURUN\s*=\s*\((\d+),\s*(\d+),\s*(\d+)\)") {
-    $requiredNpurun = [version]::new([int]$Matches[1], [int]$Matches[2], [int]$Matches[3])
-}
-
-$npurunExe = $null
-$npurunOld = $null
-$userProfile = [Environment]::GetFolderPath("UserProfile")
-$npurunCandidates = @(
-    (Join-Path $userProfile ".cargo\bin\npurun.exe"),
-    (Join-Path $InstallDir "npurun-arm64.exe")
-)
-$onPath = Get-Command npurun -ErrorAction SilentlyContinue
-if ($onPath) { $npurunCandidates += $onPath.Source }
-foreach ($c in $npurunCandidates) {
-    if (-not (Test-Path $c)) { continue }
-    $v = Get-NpurunVersion $c
-    if ((-not $requiredNpurun) -or (-not $v) -or ($v -ge $requiredNpurun)) { $npurunExe = $c; break }
-    if (-not $npurunOld) { $npurunOld = "$v at $c" }
-}
-
-if ($npurunExe) {
-    Write-Ok "npurun: $npurunExe"
-} else {
-    if ($npurunOld) {
-        Write-Warn "npurun $npurunOld is older than the $requiredNpurun this Hex CLI is written for."
-    }
-    Write-Step "Downloading prebuilt npurun (ARM64, MIT/Apache-2.0) ..."
-    $npurunDest = Join-Path $InstallDir "npurun-arm64.exe"
-    $apiUrl = if ($NpurunVersion -eq "latest") {
-        "https://api.github.com/repos/NathanL15/npurun/releases/latest"
-    } else {
-        "https://api.github.com/repos/NathanL15/npurun/releases/tags/$NpurunVersion"
-    }
+    $setupArgs = @("-m", "hexcli.geniex_setup")
+    if ($PullModel) { $setupArgs += "--yes" }
+    Push-Location $InstallDir
     try {
-        $headers = @{ "User-Agent" = "hexcli-installer"; "Accept" = "application/vnd.github+json" }
-        $release  = Invoke-RestMethod -Uri $apiUrl -Headers $headers -TimeoutSec 15
-        $asset    = $release.assets | Where-Object { $_.name -eq "npurun-arm64.exe" } | Select-Object -First 1
-        if ($asset) {
-            Invoke-WebRequest -Uri $asset.browser_download_url -OutFile $npurunDest -Headers $headers
-            $npurunExe = $npurunDest
-            Write-Ok "Downloaded npurun-arm64.exe from npurun release $($release.tag_name)."
-        } else {
-            Write-Warn "No 'npurun-arm64.exe' asset in release $($release.tag_name)."
-        }
-    } catch {
-        Write-Warn "Could not download npurun: $_"
-        Write-Warn "Build from source instead: github.com/NathanL15/npurun, branch hexcli-fork (cargo install, MSVC ARM64)."
+        & $pythonExe @setupArgs
+        $modelOk = ($LASTEXITCODE -eq 0)
+    } finally {
+        Pop-Location
     }
+    if ($modelOk) { Write-Ok "GenieX and the model are ready." }
+    else { Write-Warn "Not finished. Run  hexcli --update  to continue; a stopped download resumes." }
 }
 
 # ---------------------------------------------------------------------------
-# 6. Model bundle (~2.5 GB, needs npurun + QAIRT)
-# ---------------------------------------------------------------------------
-$modelName = "qwen3-4b-instruct-2507"
-$modelDir  = Join-Path $env:LOCALAPPDATA "npurun\models\$modelName"
-
-if (Test-Path $modelDir) {
-    Write-Ok "Model bundle already present: $modelName"
-} elseif (-not ($npurunExe -and $qairtRoot)) {
-    Write-Warn "Model pull skipped - it needs both npurun and the QAIRT SDK (see above)."
-} elseif ($SkipModel) {
-    Write-Warn "Model pull skipped (-SkipModel)."
-} else {
-    $doPull = $PullModel
-    if (-not $doPull -and $script:CanPrompt) {
-        $answer = Read-Host "  Pull the $modelName bundle now? (~2.5 GB) [Y/n]"
-        $doPull = ($answer -eq "" -or $answer -match "^[Yy]")
-    }
-    if ($doPull) {
-        Write-Step "Pulling $modelName (this downloads ~2.5 GB) ..."
-        $env:QNN_SDK_ROOT      = $qairtRoot
-        $env:ADSP_LIBRARY_PATH = Join-Path $qairtRoot "lib\hexagon-v73\unsigned"
-        $env:PATH = (Join-Path $qairtRoot "bin\aarch64-windows-msvc") + ";" +
-                    (Join-Path $qairtRoot "lib\aarch64-windows-msvc") + ";" + $env:PATH
-        & $npurunExe pull $modelName
-        if ($LASTEXITCODE -eq 0) {
-            Write-Ok "Model bundle ready."
-        } else {
-            Write-Warn "npurun pull failed (exit $LASTEXITCODE). Re-run the installer to retry."
-        }
-    } else {
-        Write-Warn "Model pull deferred. The launcher will offer it on first run."
-    }
-}
-
-# ---------------------------------------------------------------------------
-# 7. Config scaffold
+# 5. Config scaffold
 # ---------------------------------------------------------------------------
 Write-Step "Creating the data directory (~\.shellai) ..."
 $shellaiDir = Join-Path $env:USERPROFILE ".shellai"   # hexcli.paths.data_dir()
@@ -342,7 +182,7 @@ if (-not (Test-Path $configDest)) {
 }
 
 # ---------------------------------------------------------------------------
-# 7b. Embedding model for semantic memory (MiniLM, ~23 MB). Without these two
+# 6. Embedding model for semantic memory (MiniLM, ~23 MB). Without these two
 # files memory is silently off; the doctor used to be the only thing that
 # said so, after the fact.
 # ---------------------------------------------------------------------------
@@ -373,7 +213,7 @@ if ($embedOk) {
 }
 
 # ---------------------------------------------------------------------------
-# 8. Start Menu shortcut
+# 7. Start Menu shortcut
 # ---------------------------------------------------------------------------
 if (-not $NoStartMenu) {
     Write-Step "Creating Start Menu shortcut ..."
@@ -467,7 +307,7 @@ if (-not $NoStartMenu) {
 }
 
 # ---------------------------------------------------------------------------
-# 9. Doctor
+# 8. Doctor
 # ---------------------------------------------------------------------------
 Write-Step "Running hexcli --doctor ..."
 Push-Location $InstallDir
@@ -491,9 +331,7 @@ Write-Host ""
 Write-Host "  Installation finished." -ForegroundColor Green
 Write-Host ""
 $remaining = @()
-if (-not $qairtRoot)           { $remaining += "Install the QAIRT SDK (step 4 above), then re-run .\install.ps1" }
-if (-not $npurunExe)           { $remaining += "Get npurun (re-run installer with network, or build from source)" }
-if (-not (Test-Path $modelDir)) { $remaining += "Pull the model: re-run .\install.ps1 -PullModel" }
+if (-not $modelOk) { $remaining += "Get GenieX and the model: hexcli --update" }
 if ($remaining.Count -gt 0) {
     Write-Host "  Remaining steps:" -ForegroundColor White
     $i = 1

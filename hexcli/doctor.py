@@ -185,14 +185,15 @@ def check_geniex() -> list[Check]:
     from . import geniex
     exe = geniex.find_exe()
     if not exe.exists():
-        return [Check("GenieX", FAIL, f"not found at {exe}")]
+        return [Check("GenieX", FAIL, f"not found at {exe}", "hexcli --update")]
     have, need = geniex.version(exe), geniex.REQUIRED_GENIEX
     text = ".".join(map(str, have)) or "unknown version"
     checks = [Check("GenieX", PASS if have >= need else FAIL, f"{text} at {exe}",
-                    "" if have >= need else f"{'.'.join(map(str, need))} or newer is required.")]
+                    "" if have >= need else f"hexcli --update installs {'.'.join(map(str, need))}.")]
     found = geniex.model_ok()
     checks.append(Check("model", PASS if found else FAIL,
-                        geniex.model_name() if found else f"{geniex.model_name()} not under {geniex.data_dir()}"))
+                        geniex.model_name() if found else f"{geniex.model_name()} not under {geniex.data_dir()}",
+                        "" if found else "hexcli --update"))
     return checks
 
 

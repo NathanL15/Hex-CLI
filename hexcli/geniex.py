@@ -1,7 +1,7 @@
 """hexcli.geniex: Qwen3.5-4B on the Hexagon NPU through Qualcomm's GenieX.
 
 npurun runs Genie bundles; Qwen3.5 has none, only a GGUF for GenieX's
-llama.cpp runtime. `HEX_RUNTIME=geniex` selects it. The server is Hex's own
+llama.cpp runtime. `HEX_RUNTIME=npurun` goes back to the older model. The server is Hex's own
 copy, on its own port and data directory, so an installed GenieX and its
 models are left alone.
 
@@ -145,7 +145,16 @@ def config_path() -> Path:
 
 
 def selected() -> bool:
-    return os.environ.get("HEX_RUNTIME", "").strip().lower() == "geniex"
+    """HEX_RUNTIME when it names a runtime. Else GenieX, unless only the
+    older npurun model is on this machine: that one keeps working."""
+    choice = os.environ.get("HEX_RUNTIME", "").strip().lower()
+    if choice in ("geniex", "npurun"):
+        return choice == "geniex"
+    return model_ok() or not paths.npurun_model_dir().exists()
+
+
+def installed_exe() -> Path:
+    return Path(os.environ.get("LOCALAPPDATA", "")) / "GenieX CLI" / "geniex.exe"
 
 
 def find_exe() -> Path:
@@ -156,7 +165,7 @@ def find_exe() -> Path:
     if override:
         return Path(override)
     own = home() / "app" / "geniex.exe"
-    installed = Path(os.environ.get("LOCALAPPDATA", "")) / "GenieX CLI" / "geniex.exe"
+    installed = installed_exe()
     if not own.exists() and installed.exists() and version(installed) >= REQUIRED_GENIEX:
         return installed
     return own
@@ -171,8 +180,12 @@ def model_name() -> str:
     return os.environ.get("HEX_GENIEX_MODEL", "").strip() or MODEL
 
 
+def model_dir(name: str | None = None) -> Path:
+    return data_dir() / "models" / Path(*(name or model_name()).split("/"))
+
+
 def model_ok(name: str | None = None) -> bool:
-    folder = data_dir() / "models" / Path(*(name or model_name()).split("/"))
+    folder = model_dir(name)
     return (folder / "geniex.json").exists() and any(folder.glob("*.gguf"))
 
 
@@ -183,7 +196,7 @@ def add_model(gguf: Path, name: str | None = None) -> Path:
         if f.read(4) != b"GGUF":
             raise ValueError(f"{gguf} is not a GGUF file")
     name = name or model_name()
-    folder = data_dir() / "models" / Path(*name.split("/"))
+    folder = model_dir(name)
     folder.mkdir(parents=True, exist_ok=True)
     target = folder / gguf.name
     if not (target.exists() and target.samefile(gguf)):

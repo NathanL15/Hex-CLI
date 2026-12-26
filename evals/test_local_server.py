@@ -33,8 +33,8 @@ def _home(files: dict[str, dict]):
     return tmp
 
 
-def _picked(files: dict[str, dict]) -> str:
-    with _home(files) as home, mock.patch.dict(os.environ, {"HEXCLI_HOME": home}), \
+def _picked(files: dict[str, dict], runtime: str = "npurun") -> str:
+    with _home(files) as home, mock.patch.dict(os.environ, {"HEXCLI_HOME": home, "HEX_RUNTIME": runtime}), \
             mock.patch.object(paths, "CHECKOUT_DIR", None):
         return paths.default_config_path().name
 
@@ -50,6 +50,8 @@ def test_hexcli_uses_the_launchers_config() -> None:
     assert _picked({"shellai.json": OLD_DEFAULT, "shellai_npurun.json": NPU}) == "shellai_npurun.json"
     assert _picked({"shellai.json": dict(cfg.DEFAULT_CONFIG), "shellai_npurun.json": NPU}) == "shellai_npurun.json"
     assert _picked({}) == "shellai.json"
+    both = {"shellai_npurun.json": NPU, "shellai_geniex.json": {}}
+    assert _picked(both) == "shellai_npurun.json" and _picked(both, "geniex") == "shellai_geniex.json"
 
 
 def test_a_backend_the_user_chose_is_kept() -> None:
@@ -61,8 +63,8 @@ def test_a_backend_the_user_chose_is_kept() -> None:
 
 def test_parse_args_uses_it() -> None:
     with _home({"shellai.json": OLD_DEFAULT, "shellai_npurun.json": NPU}) as home, \
-            mock.patch.dict(os.environ, {"HEXCLI_HOME": home}), mock.patch.object(paths, "CHECKOUT_DIR", None), \
-            mock.patch.object(sys, "argv", ["hexcli"]):
+            mock.patch.dict(os.environ, {"HEXCLI_HOME": home, "HEX_RUNTIME": "npurun"}), \
+            mock.patch.object(paths, "CHECKOUT_DIR", None), mock.patch.object(sys, "argv", ["hexcli"]):
         assert Path(sa.parse_args().config).name == "shellai_npurun.json"
 
 

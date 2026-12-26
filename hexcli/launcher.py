@@ -448,13 +448,14 @@ def run_npurun_path() -> int:
 
 
 def run_geniex_path() -> int:
-    """Qwen3.5 through GenieX (`HEX_RUNTIME=geniex`), the same shape as above."""
-    from . import geniex
-    exe = geniex.find_exe()
-    if not exe.exists():
-        return _fail("GenieX was not found.", f"Expected at {exe}")
+    """The tuned Qwen3.5 through GenieX, the same shape as above."""
+    from . import geniex, geniex_setup
+    if not (geniex_setup.runtime_ready() and geniex.model_ok()):
+        geniex_setup.ensure(geniex_setup.ask_on_console)
+    if not geniex_setup.runtime_ready():
+        return _fail(f"GenieX {'.'.join(map(str, geniex.REQUIRED_GENIEX))} or newer was not found.", "Run  hexcli --update  to install it.")
     if not geniex.model_ok():
-        return _fail(f"The model {geniex.model_name()} was not found.", f"Expected under {geniex.data_dir()}")
+        return _fail("The model was not found.", "Run  hexcli --update  to download it.")
     config = geniex.write_config()
     settings = json.loads(config.read_text(encoding="utf-8"))
     if not geniex.is_up():
