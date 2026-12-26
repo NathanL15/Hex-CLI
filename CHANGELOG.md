@@ -6,77 +6,79 @@ the Hexagon NPU, not single-run anecdotes.
 
 ## Unreleased
 
-- The model is Qwen3.5-4B, fine-tuned on Hex's own agent runs, on the NPU
-  through Qualcomm's GenieX 0.14. The QAIRT SDK is no longer needed. The
-  installer, `hexcli --update` and the first `hex` run fetch GenieX and the
-  model, check them against a SHA-256 and resume a stopped download.
+### Model
+
+- The model is now Qwen3.5-4B, fine-tuned on Hex's own agent runs. It runs on
+  the NPU through Qualcomm's GenieX 0.14, so the QAIRT SDK is no longer needed.
+- The installer, `hexcli --update` and the first `hex` run fetch GenieX and the
+  model, check them against a SHA-256 and pick a stopped download back up.
 - An install with the older model keeps using it until `hexcli --update`
-  fetches the new one; `HEX_RUNTIME=npurun` goes back to it.
-- The model thinks briefly before each step. Hex turns that off for a request
-  that leaves too little of the window for the answer; `geniex.think` is the
-  setting. Within a turn the thinking goes back with the reply it led to, as the
-  model's template expects, so each step reads only what is new. Thinking that
-  passes 1,200 tokens without an answer is stopped and the step runs again
-  without it; one such reply filled the window for 3.5 minutes.
+  fetches the new one. `HEX_RUNTIME=npurun` goes back to it.
+- The model thinks briefly before each step. Hex turns that off when there is
+  too little of the window left for the answer, and `geniex.think` turns it off
+  for good. Thinking that passes 1,200 tokens without an answer is stopped and
+  the step runs again without it.
 - A file of numbers or IDs is counted at its real size before it goes to the
-  model. Four characters a token put it at a quarter of that and the server
-  refused the request. A refused request is sent once more at half the size.
-- `~/.shellai/shellai.json` with only the keys you changed applies to the
-  launcher's server too; it was read only when it named a backend.
-- With `HEXCLI_HOME` set, chat logs, input history, memory and your own
-  commands live there too. They stayed in `~/.shellai`.
-- Deleting through an object asks first: `Get-ChildItem | % Delete` was
-  classed as safe, `(Get-Item x).Delete()` and `[IO.File]::Delete('x')` ran
-  without a question. None of 2,293 recorded commands changes class.
-- `git push origin main --force` and `git branch -D x` ask first.
-- `/handoff` leaves the session for Claude Code in
-  `.shellai/handoff-to-claude.md`: requests and answers, every changed file as
-  a diff against its state before the session, other files changed meanwhile,
-  and the commands and turns that failed or stopped. No model is asked. When
-  Claude Code left `.shellai/handoff-to-hex.md`, `/handoff` loads it into the
-  chat and deletes the file.
-- `/undo` after a greeting or `/help`-style question no longer restores the
-  files of the turn before it, and a turn cancelled while the model was writing
-  can be undone.
-- A file read in pages no longer loses about 100 characters from the middle of
-  each page.
-- An explanation that says "this works" is no longer sent back with a request
-  to run something.
+  model. The older count assumed four characters a token, which put such a file
+  at about a quarter of its size. A request the server still refuses is sent
+  once more in half the window.
+
+### New
+
 - `/library add <file or folder>` saves documents Hex can answer from with no
   network: text, Markdown, code, HTML, Word, PowerPoint, notebooks and, with
-  `pypdf`, PDF. A question they cover offers the model `search_library`, which
-  returns passages with the document and page. Without a library the prompt is
-  unchanged.
-- Hex loads numpy when memory is first used, not at start: importing the agent
-  takes 0.35 s instead of 0.52 s.
+  `pypdf`, PDF. The answer names the document and page.
+- `/handoff` leaves the session for Claude Code in
+  `.shellai/handoff-to-claude.md`, with the requests and answers, the changed
+  files as diffs, and the commands and turns that failed. When Claude Code left
+  `.shellai/handoff-to-hex.md`, `/handoff` loads it into the chat and deletes
+  the file.
+
+### Safety
+
+- Deleting through an object asks first. `Get-ChildItem | % Delete` was classed
+  as safe, and `(Get-Item x).Delete()` and `[IO.File]::Delete('x')` ran without
+  a question.
+- `git push origin main --force` and `git branch -D x` ask first.
+- Listing hidden files, `git.exe`, `python.exe`, a file whose name contains a
+  verb (`"casa del mar.txt"`) and a project's `config\system.ini` no longer ask
+  for confirmation.
+
+### Files and commands
+
+- Files saved as UTF-16 (Windows PowerShell's `>`, registry exports) can be
+  read, searched, edited and appended to, and stay UTF-16. Files in the older
+  cp1252 encoding can be edited too.
+- `append_file` starts a new line when the file does not end with one. Adding
+  "bread" to a list ending in "eggs" gave "eggsbread".
+- A file read in pages no longer loses about 100 characters from the middle of
+  each page, and a page claims only the lines it shows.
+- Long command and program output keeps its end, where the error usually is.
+  Only the start was kept.
 - Colour codes are removed from command output before the model reads it.
-  PowerShell writes them around table headings and errors. In 565 benchmark
-  runs a third of command results had them, and they were a quarter of that
-  text.
-- A refused write says that the file is read-only, or may be open elsewhere,
-  and leaves no `.tmp` file behind.
 - `search_files` searches a single file when the path is one. It answered
   "No matches" for text that was there.
-- Listing hidden files (`Get-ChildItem -Recurse -Force`), `git.exe` and
-  `python.exe` no longer ask for confirmation.
+- `find_files` finds a name with brackets in it, such as `photo [old].txt`.
 - `run_code` can run a `.ps1` file on a Windows that has no script policy set.
 - `run_code` with a command line runs it as `run_command`, and `search_files`
   with only a file pattern runs as `find_files`. Both calls used to fail.
-- Files saved as UTF-16 (Windows PowerShell's `>`, registry exports) can be
-  read, searched, edited and appended to, and stay UTF-16. They read as
-  spaced-out garbage, search found nothing and an edit raised an error.
-  Files in the older cp1252 encoding can be edited too.
-- A page of a long file claims only the lines it shows. `read_file` with an
-  offset could answer "lines 101-400 of 400" and cut the text at line 130.
-- Long command and program output keeps its end, where the error is. Only
-  the start was kept.
-- `append_file` starts a new line when the file does not end with one.
-  Adding "bread" to a list ending in "eggs" gave "eggsbread".
-- `find_files` finds a name with brackets in it, such as `photo [old].txt`.
+- A refused write says that the file is read-only, or may be open elsewhere,
+  and leaves no `.tmp` file behind.
+
+### Session and settings
+
+- `/undo` after a greeting or a help question no longer restores the files of
+  the turn before it, and a turn cancelled while the model was writing can be
+  undone.
 - Offline, "I cannot access the internet" is accepted as an answer. The loop
-  sent it back with "Use your tools", which asks for an invented one.
-- Reading a file whose name contains a verb (`"casa del mar.txt"`) or a
-  project's `config\system.ini` no longer asks for confirmation.
+  sent it back with "Use your tools".
+- An explanation that says "this works" is no longer sent back with a request
+  to run something.
+- `~/.shellai/shellai.json` with only the keys you changed applies to the
+  launcher's server too. It was read only when it named a backend.
+- With `HEXCLI_HOME` set, chat logs, input history, memory and your own
+  commands live there too. They stayed in `~/.shellai`.
+- Importing the agent takes 0.35 s instead of 0.52 s.
 
 ## 2.24.2 — 2026-12-26
 

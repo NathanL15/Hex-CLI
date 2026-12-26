@@ -22,11 +22,11 @@ Qwen3.5-4B, fine-tuned for this agent and served by Qualcomm's
 </tr>
 <tr>
 <td width="50%" valign="top">
-<b>Change code.</b> Every file change prints a diff; when you ask for the tests, they run; <code>/diff</code> shows the turn's changes and <code>/undo</code> takes them back, files included.<br><br>
+<b>Change code.</b> Every file change prints a diff, and the tests run when you ask for them. <code>/diff</code> shows the turn's changes and <code>/undo</code> takes them back, files included.<br><br>
 <img src="https://raw.githubusercontent.com/NathanL15/Hex-CLI/main/docs/gifs/edit.gif" alt="A docstring added, the tests run, then undone" width="100%">
 </td>
 <td width="50%" valign="top">
-<b>Nothing destructive runs unasked.</b> Commands are classified before they run; a delete asks first.<br><br>
+<b>Nothing destructive runs unasked.</b> Commands are classified before they run, and a delete asks first.<br><br>
 <img src="https://raw.githubusercontent.com/NathanL15/Hex-CLI/main/docs/gifs/safety.gif" alt="A delete command waits for a y/N before running" width="100%">
 </td>
 </tr>
@@ -68,10 +68,10 @@ each item. Every [release](https://github.com/NathanL15/Hex-CLI/releases)
 also carries the wheel and the source distribution.
 
 The Start Menu shortcut opens Hex in Windows Terminal, through a profile
-the installer registers, starting in your home folder; `/cwd <path>` moves
+the installer registers, starting in your home folder. `/cwd <path>` moves
 into a project. Without Windows Terminal it uses the classic console, where
 drag-select is off because Hex disables QuickEdit (a click would otherwise
-freeze output); use the window menu's Edit, Mark to copy there.
+freeze output). Use the window menu's Edit, Mark to copy there.
 
 ## Usage
 
@@ -133,7 +133,7 @@ follows the command:
 | `↑` `↓` | history. With text typed, searches by that prefix |
 | `Tab` | complete commands, config keys, and file paths |
 | `Right` | accept the dim preview of a slash command (`/he` shows `lp`) |
-| `/` | opens the command menu under the input; `Up` `Down` pick, `Tab` takes the pick, `Enter` runs it |
+| `/` | opens the command menu above the input. `Up` and `Down` pick, `Tab` takes the pick, `Enter` runs it |
 | `Ctrl+Z` `Ctrl+Y` | undo, redo (a typed word is one step) |
 | `Ctrl+←` `Ctrl+→` | move by word |
 | `Home` `End` | start or end of line |
@@ -164,8 +164,8 @@ request has to fit in there too.
 `delegate`. Run `/tools` for the full signatures.
 
 `edit_file` tries an exact match first, then a whitespace-tolerant match,
-then a close match if there is exactly one; an ambiguous match returns an
-error rather than a guess. `read_file` reads large files in pages. Every
+then a close match if there is exactly one. An ambiguous match returns an
+error. `read_file` reads large files in pages. Every
 file change prints a diff and can be reverted with `/undo`.
 
 ### Offline documents
@@ -179,7 +179,7 @@ document it used.
 
 Memory is two local stores, one per project and one global, built on
 MiniLM embeddings. Each finished turn that used a tool is indexed, and the
-agent searches the stores when a request refers to earlier work; `/memory`
+agent searches the stores when a request refers to earlier work. `/memory`
 shows what is stored.
 
 Each session is written to `~/.shellai/chatlog/` as a JSONL file: every
@@ -247,7 +247,7 @@ hexcli --update
 
 This downloads GenieX 0.14.0 from Qualcomm's release and the model from
 Hex's, checks both against a SHA-256, and runs Qualcomm's installer. A
-newer GenieX that is already there is used as it is; an older one is
+newer GenieX that is already there is used as it is. An older one is
 replaced only if you agree. To add a model you downloaded yourself, join the
 release's two parts first:
 
@@ -307,7 +307,7 @@ python evals/gate.py --baseline <base.json> <candidate.json>
 python tools/chatlog_report.py --last             # replay the most recent session
 ```
 
-They follow `HEX_RUNTIME`. Restart the NPU server before each suite; the
+They follow `HEX_RUNTIME`. Restart the NPU server before each suite. The
 runner marks a run invalid when the server failed instead of the model.
 
 `CLAUDE.md` describes the module layout. The paper in `docs/paper/` has the
