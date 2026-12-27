@@ -103,7 +103,7 @@ checkout without the package installed, `python launcher.py` and
 | `/search <text>` | find past sessions by content |
 | `/diff` | show what the agent changed this turn |
 | `/handoff` | leave the session's requests, changes and failures for Claude Code in `.shellai/handoff-to-claude.md`, or pick up the note it left for Hex |
-| `/undo` | revert the last exchange and the files it wrote. What a command did, such as a delete, stays done |
+| `/undo` | revert the last exchange and the files it changed, by a command too |
 | `/stats` | turns, time, tokens, context usage |
 | `/context` | how full the context is and when it will compact |
 | `/compact` | compress the history now |
@@ -208,6 +208,7 @@ goes on at the next command. Not covered:
 - in a folder with more than 5,000 files, those the command does not name
 - `.git`, `node_modules`, virtual environments, and cloud files that are not on this PC
 - files elsewhere that a script opens by itself
+- symbolic links a command makes or deletes, only the files behind them
 - a command with which git goes to another commit: checkout, merge, pull, reset
 
 Hex says when a folder is too large, when git went to another commit, and when

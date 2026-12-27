@@ -154,6 +154,13 @@ _READERS = frozenset({"get-content", "gc", "type", "cat", "get-childitem", "gci"
 _TOOL_EXE = re.compile(r"(^|[&|;]\s*)(git|python3?|py|node|npm|pip|ruff)\.exe(?=\s|$)", re.IGNORECASE)
 
 
+def _outside_strings(s: str, facts: psparse.Facts) -> str:
+    rest = list(s)
+    for start, end in facts.strings:
+        rest[start:end] = " " * (end - start)
+    return "".join(rest)
+
+
 def _only_reads(s: str, facts: psparse.Facts) -> bool:
     """Every command in it reads or prints, and nothing outside its literal
     text is destructive or could run code: a method call, a script block, a
@@ -162,10 +169,7 @@ def _only_reads(s: str, facts: psparse.Facts) -> bool:
         return False
     if not all(name.lower() in _READERS for name in facts.names):
         return False
-    rest = list(s)
-    for start, end in facts.strings:
-        rest[start:end] = " " * (end - start)
-    code = "".join(rest)
+    code = _outside_strings(s, facts)
     return not re.search(r"[(\[{&`$=]|::", code) and not any(
         p.search(code) for p in _DESTRUCTIVE if p.pattern != _FORCE_RECURSE)
 
@@ -223,8 +227,9 @@ def cannot_be_undone(cmd: str, facts: psparse.Facts, _depth: int = 0) -> bool:
 
 
 def only_reads(cmd: str) -> bool:
+    """Nothing it does can change a file, so no copies are needed. `echo x > a.txt` only prints, and still writes one."""
     facts = psparse.facts(cmd)
-    return facts.ok and _only_reads(cmd, facts)
+    return facts.ok and _only_reads(cmd, facts) and ">" not in _outside_strings(cmd, facts)
 
 
 def classify_command(cmd: str) -> str:

@@ -159,6 +159,17 @@ class TurnFiles(dict):
         after = _state(path)
         if (after is None) != (raw is None) or (after and raw is not None and after.digest != _digest_of(raw)):
             self.changes.append(Change(name, raw, seen, after))
+        elif seen and after:
+            self.same_text(seen, after)
+
+    def same_text(self, was: Seen, now: State) -> None:
+        """Hex wrote the file again with nothing new in it. The entry that left it there must know its new date,
+        or undo would take the file for somebody else's work and leave the damage."""
+        for change in reversed(self.changes):
+            if _key(change.path) == _key(was.path):
+                if change.after and (change.after.size, change.after.mtime) == was.stamp:
+                    change.after = change.after._replace(mtime=now.mtime)
+                return
 
 
 _copies: dict[str, tuple[tuple[int, int], Path]] = {}
@@ -591,7 +602,8 @@ def _note(seen: Seen, now: Seen | None, files: TurnFiles, until: float) -> None:
         return
     if now and now.size == seen.size and now.size <= ONE_FILE and time.monotonic() < until \
             and _digest(copy.path) == _digest(now.path):
-        return                                   # only its date changed
+        files.same_text(seen, _as_is(now))       # only its date changed
+        return
     files.changes.append(Change(seen.path, copy, seen, _as_is(now) if now else None, command=True))
     if seen.path not in files:
         files[seen.path] = copy                  # read when it is shown: 1,200 of them took 6 seconds

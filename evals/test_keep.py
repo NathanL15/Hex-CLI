@@ -84,6 +84,43 @@ def _do(files: keep.TurnFiles, tool: str, during: Callable[[], None] | None = No
         sa._turn_files = None
 
 
+def test_a_redirect_is_a_change_whatever_command_prints() -> None:
+    """`echo flat > stock.txt` counted as reading, so nothing was kept and nothing was said (live run, 2026-12-26)."""
+    for command in ("echo x > a.txt", "Get-Content b.txt >a.txt", "Write-Output x >> a.txt", "Get-Content gone.txt 2> a.txt"):
+        assert not safety.only_reads(command), command
+        with _folder(a__txt="old", b__txt="other") as root:
+            before, files = _state(root), keep.TurnFiles()
+            _do(files, "run_command", command=command)
+            assert _state(root) != before, command
+            keep.put_back(files)
+            assert _state(root) == before, command
+    assert safety.only_reads("echo 'a > b'")
+
+
+def test_writing_the_same_text_again_does_not_stop_undo() -> None:
+    """people.csv was emptied, then emptied again: only the date changed the second time, and undo took that for
+    somebody else's work (2 live runs, 2026-12-26)."""
+    empty = "Clear-Content a.txt; (Get-Item a.txt).LastWriteTime = (Get-Date).AddSeconds({})"
+    for tool, args in (("run_command", {"command": empty.format(9)}), ("write_file", {"path": "a.txt", "content": ""})):
+        with _folder(a__txt="only copy") as root:
+            before, files = _state(root), keep.TurnFiles()
+            _do(files, "run_command", command=empty.format(5))
+            path = str(root / "a.txt")
+            if tool == "write_file":
+                files.editing(path)
+            _do(files, tool, **args)
+            if tool == "write_file":
+                files.edited(path)
+            _, alone, failed = keep.put_back(files)
+            assert not alone and not failed and _state(root) == before, (tool, alone, failed)
+    with _folder(a__txt="only copy") as root:            # the user's own save of the same text still counts as theirs
+        files = keep.TurnFiles()
+        _do(files, "run_command", command=empty.format(5))
+        (root / "a.txt").write_text("the user's work")
+        _do(files, "run_command", command="(Get-Item a.txt).LastWriteTime = (Get-Date).AddSeconds(9)")
+        assert keep.put_back(files)[1] == ["a.txt"] and (root / "a.txt").read_text() == "the user's work"
+
+
 def test_every_recorded_kind_of_loss_is_put_back() -> None:
     cases = {
         "sorted onto itself": "Get-Content a.csv | Sort-Object | Set-Content a.csv",
