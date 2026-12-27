@@ -18,6 +18,7 @@ otherwise.
 - Stopping a program or service, deleting a scheduled task, writing the registry
   and uploading ask first. Of 7,265 commands recorded in tests, 230 now ask, and
   each of them does one of these.
+- `Start-Sleep` no longer asks. It was read as `start`, which opens a program.
 - The text tools refuse Word, Excel, PowerPoint, PDF, image and other binary
   files. `write_file` used to save plain text as `.docx` and report success.
 - The arm and gate scripts restart the runtime in use. They always restarted

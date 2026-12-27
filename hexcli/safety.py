@@ -85,7 +85,7 @@ _SENSITIVE: list[re.Pattern[str]] = [re.compile(p, re.IGNORECASE) for p in [
     r"(?:^|[&|;]\s*)(?:&\s*)?(?:\"[^\"]*?\.(?:exe|com|bat|cmd|msi|scr|vbs|ps1|js)\b[^\"]*\""
     r"|'[^']*?\.(?:exe|com|bat|cmd|msi|scr|vbs|ps1|js)\b[^']*'"
     r"|(?:[a-z]:[\\/]|[.\\/]+)?[^\s\"'|&;]*?\.(?:exe|com|bat|cmd|msi|scr|vbs|ps1|js)\b)",
-    r"(?:^|[&|;]\s*)(?:start-process|start|saps)\b",
+    r"(?:^|[&|;]\s*)(?:start-process|start(?!-sleep\b)|saps)\b",
     r"\bcmd(\.exe)?\s+/[ck]\s+start\b",
 ]]
 

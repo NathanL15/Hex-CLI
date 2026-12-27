@@ -681,6 +681,13 @@ def test_what_no_copy_brings_back_is_asked_first() -> None:
     assert [c for c in run if safety.classify_command(c) == "destructive"] == []
 
 
+def test_waiting_is_not_starting_a_program() -> None:
+    for command in ("Start-Sleep 5", "Start-Sleep -Seconds 5; Get-Date"):
+        assert safety.classify_command(command) in ("safe", "caution"), command
+    for command in ("start calc", "Start-Sleep 1; start calc", "Start-Process calc", "Start-Sleep 1; Remove-Item a -Recurse"):
+        assert safety.classify_command(command) in ("sensitive", "destructive"), command
+
+
 TESTS = [v for k, v in list(globals().items()) if k.startswith("test_")]
 
 
