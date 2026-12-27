@@ -5,6 +5,8 @@ otherwise.
 
 ## Unreleased
 
+## 3.0.2 — 2026-12-27
+
 - `/undo` covers what commands and scripts change. Hex copies files in the
   folder before a command runs, compares afterwards, and puts back what was
   changed, deleted, moved or created. Until now only the edit tools were
