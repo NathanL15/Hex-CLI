@@ -160,6 +160,10 @@ def _check_sensitive_path(path: Path, op: str) -> None:
         )
 
 
+_NOT_TEXT = frozenset({".docx", ".doc", ".xlsx", ".xls", ".pptx", ".ppt", ".odt", ".pdf", ".zip", ".png", ".jpg", ".jpeg",
+                       ".gif", ".webp", ".bmp", ".ico", ".mp3", ".wav", ".flac", ".mp4", ".exe", ".dll", ".lnk"})
+
+
 def guard_mutation(path: Path, op: str, config: dict[str, Any] | None) -> None:
     """The single gate every file-mutating path must pass through.
 
@@ -175,6 +179,10 @@ def guard_mutation(path: Path, op: str, config: dict[str, Any] | None) -> None:
     """
     _check_sensitive_path(path, op)
     _check_write_scope(path, op, config)
+    # Text under these names looked like success, and Word could not open it; an edit of a real one ruined it.
+    if op in ("write_file", "edit_file", "append_file") and path.suffix.lower() in _NOT_TEXT:
+        raise RuntimeError(f"{op} handles plain text only, and a {path.suffix.lower()} file is not text. "
+                           f"{path.name} was not changed.")
 
 
 # ---------------------------------------------------------------------------

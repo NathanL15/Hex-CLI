@@ -80,6 +80,9 @@ def _changes(first: dict[str, str | None], root: Path) -> list[str]:
         old = None if before is None else before.replace("\r\n", "\n")
         if after == old:
             continue
+        if "\0" in (old or "")[:8000] or "\0" in (after or "")[:8000]:
+            out.append(f"### {name} (changed, not text)")
+            continue
         what = "created" if before is None else "deleted" if after is None else "changed"
         diff = "\n".join(difflib.unified_diff((old or "").splitlines(), (after or "").splitlines(),
                                               "before", "after", lineterm="", n=2))

@@ -7,7 +7,7 @@ import re
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import psparse
+from . import netuse, psparse
 
 # Patterns checked in order: first match wins.  Destructive > safe > caution.
 
@@ -170,6 +170,46 @@ def _only_reads(s: str, facts: psparse.Facts) -> bool:
         p.search(code) for p in _DESTRUCTIVE if p.pattern != _FORCE_RECURSE)
 
 
+# What no copy of a file brings back. Decided by the name of the command that
+# runs, so `Select-String taskkill notes.txt` is not one of them.
+_ENDS_A_PROGRAM = frozenset({"stop-process", "taskkill", "tskill"})
+_ITEM_WRITERS = frozenset({"set-itemproperty", "new-itemproperty", "remove-itemproperty", "clear-itemproperty",
+                           "rename-itemproperty", "set-item", "new-item", "move-item", "rename-item", "copy-item"})
+_REGISTRY = re.compile(r"\bHK(?:CU|LM|CR|U):|\bregistry::|\bHKEY_", re.IGNORECASE)
+_UPLOADERS = frozenset({"scp", "sftp", "ftp", "tftp", "send-mailmessage"})
+_WEB = frozenset({"invoke-webrequest", "invoke-restmethod", "curl", "wget", "start-bitstransfer"})
+_SENDS = re.compile(
+    r"\s-(?:method|request)[\s:]+['\"]?(?:post|put|patch|delete)\b|\s-X\s*['\"]?(?:POST|PUT|PATCH|DELETE)\b"
+    r"|\s-(?:body|infile|form)\b|\s--(?:data[\w-]*|form[\w-]*|upload-file|json|post-data|post-file)\b"
+    r"|\s-(?-i:[dFT])(?=[\s'\"@])|-transfertype\s+['\"]?upload", re.IGNORECASE)
+
+
+def cannot_be_undone(cmd: str, facts: psparse.Facts, _depth: int = 0) -> bool:
+    """Ends a program, deletes a scheduled task, writes the registry, or sends
+    something to another machine. In 400 recorded job runs these ran unasked."""
+    if facts.ok:
+        names = {name.lower().removesuffix(".exe") for name in facts.names}
+    else:
+        names = {w.lower().removesuffix(".exe") for w in re.findall(r"(?:^|[|;&({=])\s*([\w.-]+)", cmd)}
+    if names & _ENDS_A_PROGRAM or "unregister-scheduledtask" in names:
+        return True
+    if "schtasks" in names and re.search(r"/delete\b", cmd, re.IGNORECASE):
+        return True
+    if "reg" in names and re.search(r"\breg(?:\.exe)?\s+(?:add|import|copy|restore|load)\b", cmd, re.IGNORECASE):
+        return True
+    if names & _ITEM_WRITERS and _REGISTRY.search(cmd):
+        return True
+    if names & _UPLOADERS or (names & _WEB and _SENDS.search(cmd)):
+        return netuse.uses_network(cmd)      # not to this machine's own server
+    return _depth < 3 and any(cannot_be_undone(inner, psparse.facts(inner), _depth + 1)
+                              for inner in netuse.nested_commands(cmd))
+
+
+def only_reads(cmd: str) -> bool:
+    facts = psparse.facts(cmd)
+    return facts.ok and _only_reads(cmd, facts)
+
+
 def classify_command(cmd: str) -> str:
     """Return 'safe', 'caution', 'sensitive', or 'destructive'.
 
@@ -189,6 +229,8 @@ def classify_command(cmd: str) -> str:
     s = _TOOL_EXE.sub(r"\1\2", cmd.strip())
     verdict = _classify_text(s)
     facts = psparse.facts(s)
+    if cannot_be_undone(s, facts):
+        verdict = "destructive"
     if not facts.ok:
         return verdict
     if verdict == "destructive" and _only_reads(s, facts):

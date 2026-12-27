@@ -16,11 +16,14 @@ from .ui import C
 
 _MAX_HUNK_LINES = 40      # per file, before eliding the middle
 _MAX_LINE_CHARS = 200
+_MAX_FILES = 20           # a command can change hundreds
 
 
 def render_diff(before: str | None, after: str, path: str,
                 color: bool = True, max_lines: int = _MAX_HUNK_LINES) -> str:
     """Unified diff for one file. `before=None` means the file was created."""
+    if "\0" in (before or "")[:8000] or "\0" in after[:8000]:
+        return _head(f"{'+ created' if before is None else '~'} {path} (not text)", color)
     if before is None:
         lines = after.splitlines()
         shown = lines[:max_lines]
@@ -86,8 +89,8 @@ def render_turn_diffs(snapshots: dict[str, str | None],
     `snapshots` is the undo map {resolved_path: original_or_None};
     `read_current(path)` returns the file's text now (or None if deleted).
     """
-    blocks: list[str] = []
-    for path, before in snapshots.items():
+    blocks: list[str] = [_head(f"~ moved {was} to {now}", color) for was, now in getattr(snapshots, "moves", ())]
+    for path, before in list(snapshots.items())[:_MAX_FILES]:
         try:
             after = read_current(path)
         except Exception:
@@ -96,6 +99,8 @@ def render_turn_diffs(snapshots: dict[str, str | None],
             blocks.append(_head(f"- deleted {path}", color))
             continue
         blocks.append(render_diff(before, after, path, color=color))
+    if len(snapshots) > _MAX_FILES:
+        blocks.append(_dim(f"  and {len(snapshots) - _MAX_FILES} more files", color))
     return "\n".join(blocks)
 
 

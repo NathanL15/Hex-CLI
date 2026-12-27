@@ -55,6 +55,18 @@ def _stays_here(text: str) -> bool:
     return bool(_LOOPBACK_WORD.search(text))
 
 
+def nested_commands(cmd: str) -> list[str]:
+    """What `cmd /c ...`, `powershell -Command ...` and `Start-Process ...` are given to run."""
+    out = []
+    for nested in _NESTED.finditer(_without_quoted(cmd)):
+        inner = cmd[nested.start(1):].strip()
+        if len(inner) > 1 and inner[0] in "\"'" and inner[0] in inner[1:]:
+            inner = inner[1:inner.rindex(inner[0])]
+        if inner:
+            out.append(inner)
+    return out
+
+
 def uses_network(cmd: str, _depth: int = 0) -> bool:
     if _SHARE.search(cmd):
         return True
@@ -74,11 +86,4 @@ def uses_network(cmd: str, _depth: int = 0) -> bool:
     inline = _INLINE_CODE.search(cmd)
     if inline and not _stays_here(cmd[inline.start():]):
         return True
-    if _depth < 3:
-        for nested in _NESTED.finditer(code):
-            inner = cmd[nested.start(1):].strip()
-            if len(inner) > 1 and inner[0] in "\"'" and inner[0] in inner[1:]:
-                inner = inner[1:inner.rindex(inner[0])]
-            if inner and uses_network(inner, _depth + 1):
-                return True
-    return False
+    return _depth < 3 and any(uses_network(inner, _depth + 1) for inner in nested_commands(cmd))

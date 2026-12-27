@@ -16,6 +16,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -30,6 +31,7 @@ from hexcli import (
     distribution,
     geniex,
     http_client,
+    keep,
     library,
     llm,
     lockfile,
@@ -437,9 +439,10 @@ _SESSION_UNDO_SNAPSHOTS: dict[str, dict[str, str | None]] = {}   # the last turn
 # so /undo can put files back exchange by exchange, not just the latest.
 _SESSION_UNDO_STACK: dict[str, list[dict[str, str | None]]] = {}
 _UNDO_STACK_MAX = 20
+_turn_files: keep.TurnFiles | None = None      # the running turn's, for the commands it runs
 
 
-class UnsavedTurn(dict):
+class UnsavedTurn(keep.TurnFiles):
     """Snapshots of a turn that was cancelled or failed after changing files. Its exchange never joined the
     history, so /undo puts the files back and removes no messages."""
 
@@ -812,6 +815,18 @@ def _network_policy(config: dict[str, Any]) -> str:
     return str(config.get("network_access", "ask")).strip().lower()
 
 
+def _keeping(cmd: str, run: Callable[[], str]) -> str:
+    """Run a command or script with copies kept of the files it may change."""
+    if _turn_files is None or safety.only_reads(cmd):
+        return run()
+    known = len(_turn_files.lost)
+    result = keep.around(cmd, _turn_files, run)
+    if lost := _turn_files.lost[known:]:
+        ui.cprint(f"  No copy was kept of {', '.join(Path(p).name for p in lost[:5])}"
+                  f"{f' and {len(lost) - 5} more' if len(lost) > 5 else ''}.", C.YELLOW)
+    return result
+
+
 def execute_tool_call(config: dict[str, Any], action: dict[str, Any], shell_exe: str,
                       *, launch_requested: bool = False) -> str:
     tool = str(action.get("tool", "")).strip()
@@ -854,8 +869,13 @@ def execute_tool_call(config: dict[str, Any], action: dict[str, Any], shell_exe:
                 return ("Blocked: this command accesses sensitive data (credentials, keys, "
                         "or security files) and was not confirmed. Explain to the user what "
                         "you wanted and why, instead of retrying.")
-        result = run_command_tool(cmd, shell_exe, limit, timeout=int(config.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS)),
-                                  env=network.offline_env() if offline else None)
+        if classification != "destructive" and confirm and (large := keep.at_risk(cmd, Path.cwd())) \
+                and not ui.confirm_no_copy(cmd, large):
+            safety.append_audit_log(_CURRENT_SESSION_ID, classification, cmd, "blocked")
+            return "Blocked by user."
+        result = _keeping(cmd, lambda: run_command_tool(
+            cmd, shell_exe, limit, timeout=int(config.get("timeout_seconds", DEFAULT_TIMEOUT_SECONDS)),
+            env=network.offline_env() if offline else None))
         # Parse exit code from the first line of run_command_tool output for the audit log.
         exit_code: int | str | None = None
         try:
@@ -944,8 +964,9 @@ def execute_tool_call(config: dict[str, Any], action: dict[str, Any], shell_exe:
         if not isinstance(run_args, list):
             run_args = [str(run_args)]
         timeout = max(1, min(int(args.get("timeout") or 10), 60))
-        return run_code_tool(path, run_args, timeout, shell_exe, limit,
-                             offer_window=launch_requested, env=network.offline_env() if offline else None)
+        return _keeping(" ".join([path, *map(str, run_args)]), lambda: run_code_tool(
+            path, run_args, timeout, shell_exe, limit,
+            offer_window=launch_requested, env=network.offline_env() if offline else None))
 
     if tool == "lint_code":
         path = str(args.get("path") or "").strip()
@@ -1197,7 +1218,11 @@ def run_autopilot(
     turn: telemetry.TurnRecorder | None = None,
     probe: AutopilotProbe | None = None,
 ) -> str:
-    snapshots: dict[str, str | None] = {}
+    global _turn_files
+    outer = _turn_files
+    # What a delegate changes belongs to the turn that called it.
+    snapshots = outer if _in_delegate and outer is not None else keep.TurnFiles()
+    _turn_files = snapshots
     finished = False
     try:
         result = _run_autopilot_turn(config, history, query, shell_exe,
@@ -1207,7 +1232,8 @@ def run_autopilot(
     finally:
         # Every way out of a turn is recorded here, or /undo puts back the wrong exchange's files: a
         # greeting returned early and left no entry, and Esc while the model was writing lost the changes.
-        if session is not None and (finished or snapshots):
+        _turn_files = outer
+        if session is not None and (finished or snapshots or snapshots.moves):
             _record_undo_snapshots(session, snapshots if finished else UnsavedTurn(snapshots))
         _prewarm_backend(config)
 
@@ -1649,7 +1675,11 @@ def _run_autopilot_turn(
                 snap_key = str(resolve_path(tool_path))
                 if snap_key not in _turn_snapshots:
                     p = Path(snap_key)
-                    _turn_snapshots[snap_key] = tools.snapshot_text(p) if p.exists() else None
+                    before = tools.snapshot_text(p) if p.exists() else None
+                    if isinstance(_turn_snapshots, keep.TurnFiles):
+                        _turn_snapshots.add(snap_key, before)
+                    else:
+                        _turn_snapshots[snap_key] = before
             except Exception:
                 pass
 
@@ -1678,6 +1708,8 @@ def _run_autopilot_turn(
                 step_limit = dense
                 if tool_name == "read_file":        # a shorter page, so its header names the lines it shows
                     tool_output = execute_tool_call({**config, "tool_output_limit": dense}, action, shell_exe)
+            if tool_name in _MUTATING_TOOLS and tool_path:
+                keep.left(resolve_path(tool_path))
             if config.get("auto_verify") and tool_name in _MUTATING_TOOLS and tool_path:
                 report, _checked_ok = _check_change(str(tool_path), _before, shell_exe)
                 tool_output += report

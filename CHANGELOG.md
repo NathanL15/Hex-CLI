@@ -5,6 +5,22 @@ otherwise.
 
 ## Unreleased
 
+- `/undo` covers what commands and scripts change. Hex copies the files in the
+  folder before a command runs, compares afterwards, and puts back what was
+  changed, deleted, moved or created. Until now only the edit tools were
+  covered, and a file sorted onto itself or moved over another was gone. The
+  first command in a folder waits up to about 1.5 seconds for the copies, later
+  ones 0.02 to 0.04.
+- `/undo` leaves a file alone when you have edited it since. It used to write
+  over your version.
+- Stopping a program, deleting a scheduled task, writing the registry and
+  uploading ask first. Of 7,252 commands recorded in tests, 226 now ask, and
+  each of them does one of these.
+- The text tools refuse Word, Excel, PowerPoint, PDF, image and other binary
+  files. `write_file` used to save plain text as `.docx` and report success.
+- The arm and gate scripts restart the runtime in use. They always restarted
+  npurun, also on GenieX.
+
 ## 3.0.1 — 2026-12-26
 
 - A command keeps its last quote. When a command ends in a quoted name, the

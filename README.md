@@ -26,7 +26,7 @@ Qwen3.5-4B, fine-tuned for this agent and served by Qualcomm's
 <img src="https://raw.githubusercontent.com/NathanL15/Hex-CLI/main/docs/gifs/edit.gif" alt="A docstring added, the tests run, then undone" width="100%">
 </td>
 <td width="50%" valign="top">
-<b>Nothing destructive runs unasked.</b> Commands are classified before they run, and a delete asks first.<br><br>
+<b>Asks before what it cannot undo.</b> Deleting, stopping a program, changing the registry or sending a file asks first. Copies of your files are kept for <code>/undo</code>.<br><br>
 <img src="https://raw.githubusercontent.com/NathanL15/Hex-CLI/main/docs/gifs/safety.gif" alt="A delete command waits for a y/N before running" width="100%">
 </td>
 </tr>
@@ -192,10 +192,19 @@ Commands are classified before they run:
 
 | Level | Examples | Behaviour |
 |---|---|---|
-| destructive | `Remove-Item`, `git reset --hard`, `Format-Volume`, `iex` | asks first |
+| destructive | `Remove-Item`, `git reset --hard`, `Format-Volume`, `iex`, `Stop-Process`, deleting a scheduled task, writing the registry, uploading | asks first |
 | sensitive | ssh/gpg/aws keys, hosts file, registry hives, credential stores, `-EncodedCommand` | asks first, denied when non-interactive |
 | safe | `Get-*`, `ls`, `git status` | runs |
 | caution | anything else | runs |
+
+Before any other command or script runs, Hex copies the files in the working
+folder and the files the command names, so `/undo` can put them back. It shows
+what the command changed and asks first, and leaves alone any file you have
+edited since. Some things are not covered: files over 20 MB, unless they were
+only moved, the files in a folder with more than 5,000 that the command does
+not name, and files elsewhere that a script opens by itself. Hex asks before a
+command overwrites a file it names that is too large to copy. The copies are
+deleted when Hex closes, and `/undo` works until then.
 
 File writes stay inside the working directory unless you widen the scope
 with `workspace_write_allow`. Reads can go anywhere. Key and credential

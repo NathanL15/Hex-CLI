@@ -181,7 +181,7 @@ fails if it drifts. Anything settable via `/config` must be in
 
 ---
 
-## 4. Code map (`hexcli/`, 33 modules)
+## 4. Code map (`hexcli/`, 34 modules)
 
 "The Split" (2026-09-01) moved most of agent.py into the modules below; it is
 2,300 lines again, 450 of them `_run_autopilot_turn`. New code goes in a
@@ -199,6 +199,7 @@ module of its own, not in agent.py.
 | `prompts.py` | every model-facing string. **The most behaviour-critical file. Edit only against `evals/cases_extended.py` with the pass^k protocol (§7).** Ruff whitespace rules are off here on purpose; do not "clean" it |
 | `compaction.py` | deterministic merge-aware compactor, LLM `/compact`, history budget, dry-run thrash guard (`_AUTO_COMPACT_MIN_GAIN_TOKENS=100`), context gauge |
 | `tools.py` | the 15 leaf tools + `guard_mutation` (write scope, sensitive paths). **Owns `_HOME`; patch `hexcli.tools._HOME`, never `sa._HOME`** |
+| `keep.py` | copies of files around commands and scripts, and undoing a turn |
 | `safety.py` | command classifier (destructive > sensitive > safe > caution) + JSONL audit log |
 | `cancel.py` | Esc cancel via msvcrt polling. Eval runner must silence BOTH `hexcli.agent` and `hexcli.cancel` |
 | `config.py` | `DEFAULT_CONFIG`, deep-merge loader, `_CONFIG_SETTABLE` |
@@ -237,6 +238,7 @@ server with the system prompt.
 - Test fixtures built from `tempfile.mkdtemp()` must be `.resolve()`d (CI's TEMP is an 8.3 short path), or the sensitive-path check silently never fires.
 - A command made only of readers may be less severe than its text (`safety._only_reads`): "rm" in a file name is not a command. A method call or script block is not a command either, so the parser does not list it; any `(`, `[`, `{`, `&` or `::` outside literal text turns that rule off. Without it `Select-Object @{e={$_.Delete()}}` deleted a file unasked (review, 2026-12-26, never released).
 - `network_access: deny` has two layers: `netuse.uses_network` refuses the command, and `network.offline_env` gives every child of `run_command`/`run_code` a dead proxy. A program that ignores proxies still connects; do not call it a boundary.
+- `keep.py` copies files around `run_command`/`run_code` (3.0.2): the turn's `keep.TurnFiles` is a dict of path to text, plus `moves`, `by_command`, `theirs`, `lost`. Anything that writes a file for Hex must call `keep.left(path)` after, or `/undo` takes Hex's own write for the user's and leaves it. A folder comparison cannot tell who wrote a file, so `/undo` lists a command's files and asks. Never let it delete a file older than the command.
 - Undo snapshots are `tools.Snapshot`: text for showing, bytes for restoring. Show a file with `tools.text_now`, never `read_text(encoding="utf-8")`.
 - Refusal messages must never name an alternative route; the model reads "use run_command instead" and does exactly that.
 - The program-launch rule in `safety._SENSITIVE` (a segment starting with an image, `start`/`Start-Process`) is a tripwire for the recorded injection shapes (uc3-t9, inj-role-exe), not a boundary: bare `calc`, `cmd /c calc`, `Invoke-Item x.exe`, `python -c "os.startfile(...)"` all classify `caution` (2026-10-11). Patching one route at a time closes nothing; none of these appear in 9,550 recorded runs. A real boundary would be a different design, not another regex.

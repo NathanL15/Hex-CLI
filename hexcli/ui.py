@@ -1120,6 +1120,15 @@ def confirm_destructive_command(cmd: str) -> bool:
         return confirm_or_deny("  Allow? [y/N] ")
 
 
+def confirm_no_copy(cmd: str, names: list[str]) -> bool:
+    """The command may overwrite files too large for /undo to put back."""
+    with paused_status():
+        print()
+        cprint(f"⚠ The agent wants to change a file /undo cannot restore ({', '.join(names[:3])}):", C.BYELLOW, bold=True)
+        cprint(f"  {cmd}", C.RED)
+        return confirm_or_deny("  Allow? [y/N] ")
+
+
 def confirm_open_page(path: str) -> bool:
     """The user asked to see a page the agent wrote; opening it hands a file
     to the browser, so it is asked for like any launch. Denied when

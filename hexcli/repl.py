@@ -31,6 +31,7 @@ from typing import Any
 from hexcli import (
     chatlog,
     diffview,
+    keep,
     lineedit,
     memory,
     setup_wizard,
@@ -316,24 +317,28 @@ def _handoff(session: dict[str, Any], turns: list[dict[str, Any]]) -> None:
 
 def _restore_files(snapshots: dict[str, str | None]) -> None:
     """Put back the files one turn changed; None is a file the turn created."""
-    restored: list[str] = []
-    failed: list[str] = []
-    for path_str, original in snapshots.items():
-        p = Path(path_str)
-        try:
-            if original is None:
-                if p.exists():
-                    p.unlink()
-                restored.append(f"deleted {p.name}")
-            else:
-                sa.tools.restore_text(p, original)
-                restored.append(p.name)
-        except Exception as exc:  # noqa: BLE001
-            failed.append(f"{p.name}: {exc}")
-    if restored:
-        sa.cprint(f"  Files restored: {', '.join(restored)}", sa.C.DIM)
+    by_command = sorted(getattr(snapshots, "by_command", ()))
+    if by_command:
+        # A command's changes are found by looking at the folder, so a file another program
+        # saved in the same seconds is among them. The user decides.
+        sa.cprint("  Changed while the agent's command ran:", sa.C.DIM)
+        for path in by_command[:15]:
+            sa.cprint(f"    {path}", sa.C.DIM)
+        if len(by_command) > 15:
+            sa.cprint(f"    and {len(by_command) - 15} more", sa.C.DIM)
+        if not ui.confirm_or_deny("  Put these back? [y/N] "):
+            kept = keep.TurnFiles({p: text for p, text in snapshots.items() if p not in by_command})
+            kept.theirs = getattr(snapshots, "theirs", set())
+            snapshots = kept
+    done, alone, failed = keep.put_back(snapshots)
+    if done:
+        sa.cprint(f"  Files restored: {', '.join(done)}", sa.C.DIM)
+    if alone:
+        sa.cprint(f"  Changed since, left as they are: {', '.join(alone)}", sa.C.YELLOW)
     if failed:
         sa.cprint(f"  Could not restore: {', '.join(failed)}", sa.C.YELLOW)
+    if lost := getattr(snapshots, "lost", None):
+        sa.cprint(f"  No copy was kept of: {', '.join(Path(p).name for p in lost)}", sa.C.YELLOW)
 
 
 def restart_backend(config: dict[str, Any]) -> bool:
