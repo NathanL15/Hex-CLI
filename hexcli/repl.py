@@ -339,8 +339,11 @@ def _restore_files(snapshots: dict[str, str | None], session: dict[str, Any] | N
         sa.cprint(f"  Left as they are: {', '.join(alone)}", sa.C.YELLOW)
     if failed:
         sa.cprint(f"  Could not restore: {', '.join(failed)}", sa.C.YELLOW)
-        if session is not None:
-            sa._record_undo_snapshots(session, sa.UnsavedTurn(snapshots))
+        if session is not None and changes and not (
+                getattr(snapshots, "tried", False) and ui.confirm_or_deny("  Skip these from now on? [y/N] ")):
+            rest = sa.UnsavedTurn(snapshots)
+            rest.tried = True
+            sa._record_undo_snapshots(session, rest)
 
 
 def restart_backend(config: dict[str, Any]) -> bool:
@@ -596,7 +599,7 @@ def run_repl(config: dict[str, Any]) -> int:
         # ── diff: what changed in the last turn ───────────────────────────
         if norm == "/diff":
             snaps = sa._SESSION_UNDO_SNAPSHOTS.get(current_session.get("id", ""), {})
-            if not snaps:
+            if not snaps and not getattr(snaps, "moves", None):
                 sa.cprint("  No file changes in the last turn.", sa.C.DIM)
             else:
                 print(diffview.render_turn_diffs(snaps, lambda p: sa.tools.text_now(Path(p))))

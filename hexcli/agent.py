@@ -822,6 +822,8 @@ def _keeping(cmd: str, run: Callable[[], str]) -> str:
         return run()
     known = len(_turn_files.lost)
     result = keep.around(cmd, _turn_files, run)
+    while _turn_files.notices:
+        ui.cprint(f"  {_turn_files.notices.pop(0)}", C.DIM)
     if lost := _turn_files.lost[known:]:
         ui.cprint(f"  No copy was kept of {', '.join(Path(p).name for p in lost[:5])}"
                   f"{f' and {len(lost) - 5} more' if len(lost) > 5 else ''}.", C.YELLOW)

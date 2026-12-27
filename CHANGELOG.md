@@ -13,9 +13,10 @@ otherwise.
   large folder also at the second, later ones 0.02 to 0.07.
 - `/undo` acts on a file only while it is as Hex left it. It used to write over
   a version you had saved since. A file it could not restore, such as one open
-  in another program, is tried again at the next `/undo`.
-- Stopping a program, deleting a scheduled task, writing the registry and
-  uploading ask first. Of 7,252 commands recorded in tests, 226 now ask, and
+  in another program, is tried again at the next `/undo`. What it takes away
+  after a command goes to the Recycle Bin.
+- Stopping a program or service, deleting a scheduled task, writing the registry
+  and uploading ask first. Of 7,265 commands recorded in tests, 230 now ask, and
   each of them does one of these.
 - The text tools refuse Word, Excel, PowerPoint, PDF, image and other binary
   files. `write_file` used to save plain text as `.docx` and report success.

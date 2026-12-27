@@ -11,6 +11,10 @@ Hex left it in. Undo goes through the entries backwards and acts on a file only
 while it is still exactly in that state. Anything else is somebody's later
 work, and neither that entry nor an earlier one for the file touches it.
 
+The folder does not show where a file came from: a script may have moved in the
+only copy of something. So what undo takes away after a command goes to the
+Recycle Bin.
+
 The copies stay in the data folder and are deleted when Hex closes.
 """
 from __future__ import annotations
@@ -91,6 +95,7 @@ class Change:
     after: State | None = None               # None: Hex left no file
     command: bool = False                    # found by comparing the folder; no edit tool named it
     moved_from: str = ""
+    only_one: bool = False                  # the command also lost a file, so this one stays
 
 
 class TurnFiles(dict):
@@ -102,6 +107,8 @@ class TurnFiles(dict):
         given = args[0] if args and isinstance(args[0], TurnFiles) else None
         self.changes: list[Change] = given.changes if given else []
         self.lost: list[str] = given.lost if given else []         # changed, and no copy was kept
+        self.notices: list[str] = given.notices if given else []
+        self.tried = False                       # a second /undo of what the first could not restore
         self._open: dict[str, tuple[str, bytes | None, Seen | None]] = {}
 
     @property
@@ -131,7 +138,7 @@ _needed: list[weakref.ref[Copy]] = []
 _number = itertools.count()
 _folder: Path | None = None
 _too_big: set[str] = set()       # folders with more files than can be looked at
-_lost_some = False               # what a command wrote may be all that is left of a file
+_told: set[str] = set()
 
 
 def _key(path: str | Path) -> str:
@@ -163,10 +170,11 @@ def _store() -> Path:
 
 def forget() -> None:
     """Delete every copy."""
-    global _folder, _held, _lost_some
+    global _folder, _held
     if _folder is not None:
         shutil.rmtree(_folder, ignore_errors=True)
-    _folder, _held, _lost_some = None, 0, False
+    _folder, _held = None, 0
+    _told.clear()
     _copies.clear()
     _needed.clear()
 
@@ -282,7 +290,7 @@ def look_at(command: str, cwd: Path) -> tuple[Look, list[str], list[str]]:
         if _walk(folder, found, until):
             look.update(found)
             looked.append(folder)
-        else:
+        elif len(found) >= MAX_FILES:             # and not only slow this time
             _too_big.add(folder)
     return look, named, looked
 
@@ -385,6 +393,8 @@ def _targets(command: str, depth: int = 0) -> Iterator[Path]:
             continue
         name = words[0].lower().removesuffix(".exe")
         low = [w.lower() for w in words]
+        if "-whatif" in low:
+            continue
         plain = [w for i, w in enumerate(words[1:], 1)
                  if not w.startswith("-") and not (name in ("copy", "move", "xcopy") and re.fullmatch(r"/\w+", w))
                  and (not low[i - 1].startswith("-") or low[i - 1] in _SWITCHES)]
@@ -425,12 +435,27 @@ def at_risk(command: str) -> list[str]:
     return list(out)
 
 
-def _branch(cwd: Path) -> str:
-    """What the repository's HEAD names; empty outside one."""
+def _git_log(cwd: Path) -> tuple[Path | None, int]:
+    """The repository's log of where HEAD has been, and its length."""
     for folder in (cwd, *cwd.parents):
-        with contextlib.suppress(OSError):
-            return (folder / ".git" / "HEAD").read_text(encoding="utf-8")
-    return ""
+        if (folder / ".git").is_dir():
+            log = folder / ".git" / "logs" / "HEAD"
+            return log, log.stat().st_size if log.is_file() else 0
+    return None, 0
+
+
+def _git_moved(log: Path | None, length: int) -> bool:
+    """Git itself went to another commit (checkout, merge, pull, reset). The old files would then be edits on it."""
+    if log is None or not log.is_file():
+        return False
+    with log.open("rb") as fh:
+        fh.seek(length)
+        for line in fh.read().decode("utf-8", errors="replace").splitlines():
+            where, _, what = line.partition("\t")
+            ids = where.split(" ", 2)
+            if len(ids) > 2 and ids[0] != ids[1] and not what.startswith("commit"):
+                return True
+    return False
 
 
 def around(command: str, files: TurnFiles | None, run: Callable[[], str]) -> str:
@@ -442,16 +467,47 @@ def around(command: str, files: TurnFiles | None, run: Callable[[], str]) -> str
         cwd = Path.cwd().resolve()
         before, named, folders = look_at(command, cwd)
         _copy(before, named)
-        branch = _branch(cwd)
+        log, length = _git_log(cwd)
     except Exception:  # noqa: BLE001 - keeping copies must never stop a command
         return run()
+    if str(cwd) not in folders and str(cwd) not in _told:
+        _told.add(str(cwd))
+        files.notices.append("This folder is too large for /undo to cover all of it, only files a command names.")
     try:
         return run()
     finally:                                     # a cancelled or failed command changed files too
         with contextlib.suppress(Exception):
-            # After a switch of branch the old files would be edits on the new one. Git has them.
-            if _branch(cwd) == branch:
+            if _git_moved(log, length):
+                files.notices.append("Git went to another commit. /undo does not cover this command.")
+            else:
                 _compare(before, folders, files, started)
+
+
+def _moves(before: Look, after: Look, gone: list[str], changed: list[str], new: list[str]) -> list[tuple[str, str]]:
+    """(from, to), in the order they happened. A move keeps the size and the date, so a large file needs no copy
+    to go back. A file that has something else in its place by now is recognised by its creation date too."""
+    arrived: dict[tuple[int, int], list[str]] = {}
+    for key in new + changed:
+        arrived.setdefault(after[key].stamp, []).append(key)
+    leaving: dict[tuple[int, int], int] = {}
+    for key in gone:
+        leaving[before[key].stamp] = leaving.get(before[key].stamp, 0) + 1
+    went: dict[str, str] = {}
+    for key in gone:
+        there = arrived.get(before[key].stamp, [])
+        if len(there) == 1 and leaving[before[key].stamp] == 1:
+            went[key] = there[0]
+    for key in changed:
+        there = [k for k in arrived.get(before[key].stamp, []) if k != key and after[k].born == before[key].born]
+        if len(there) == 1 and there[0] not in went.values():
+            went[key] = there[0]
+    out: list[tuple[str, str]] = []
+    while went:                                  # the place a file moved to must have been left first
+        free = [k for k, to in went.items() if to not in went]
+        if not free:                             # a swap: put back by content
+            break
+        out += [(k, went.pop(k)) for k in free]
+    return out
 
 
 def _compare(before: Look, folders: list[str], files: TurnFiles, started: int) -> None:
@@ -464,63 +520,73 @@ def _compare(before: Look, folders: list[str], files: TurnFiles, started: int) -
     gone = [k for k in before if k not in after]
     changed = [k for k, seen in before.items() if k in after and after[k].stamp != seen.stamp]
     new = [k for k in after if k not in before]
-
-    # A move keeps the size and the modified time, so a large file needs no copy to go back.
-    arrived: dict[tuple[int, int], list[str]] = {}
-    for key in new + changed:
-        arrived.setdefault(after[key].stamp, []).append(key)
-    leaving: dict[tuple[int, int], int] = {}
-    for key in gone:
-        leaving[before[key].stamp] = leaving.get(before[key].stamp, 0) + 1
-    moves = {}
-    for key in gone:
-        there = arrived.get(before[key].stamp, [])
-        if len(there) == 1 and leaving[before[key].stamp] == 1:
-            moves[there[0]] = key
-    moved = set(moves.values())
+    moves = _moves(before, after, gone, changed, new)
+    left, taken = {was for was, _ in moves}, {to for _, to in moves}
+    known, until = len(files.lost), time.monotonic() + LOOK_S
 
     for key in changed:
-        _note(before[key], None if key in moves else _state(after[key].path), files)
+        if key not in left:
+            _note(before[key], None if key in taken else after[key], files, until)
     for key in gone:
-        if key not in moved:
-            _note(before[key], None, files)
-    for to, was in moves.items():
-        files.changes.append(Change(after[to].path, after=_state(after[to].path), command=True,
-                                    moved_from=before[was].path))
+        if key not in left:
+            _note(before[key], None, files, until)
+    for was, to in moves:
+        files.changes.append(Change(after[to].path, after=_as_is(after[to]), command=True, moved_from=before[was].path))
+    for key in changed:
+        if key in left and key not in taken:      # another file is where the moved one was
+            files.changes.append(Change(after[key].path, after=_as_is(after[key]), command=True))
     for key, seen in before.items():              # only the case of the name changed
-        if key in after and key not in moves and after[key].stamp == seen.stamp and after[key].path != seen.path:
-            files.changes.append(Change(after[key].path, after=_state(after[key].path), command=True, moved_from=seen.path))
+        if key in after and key not in taken and after[key].stamp == seen.stamp and after[key].path != seen.path:
+            files.changes.append(Change(after[key].path, after=_as_is(after[key]), command=True, moved_from=seen.path))
     emptied = {_key(c.path) for c in files.changes if c.after is None} | {_key(c.moved_from) for c in files.changes}
-    born = {before[k].born for k in gone}
+    born = {before[k].born for k in gone + changed}
     for key in new:
         seen = after[key]
-        # One that already existed came from outside the folder. Undo must not delete it.
-        if key in moves or seen.flags & _NOT_HERE or not (
+        # One that already existed came from outside the folder. Undo must not take it away.
+        if key in taken or seen.flags & _NOT_HERE or not (
                 seen.born >= started - 2_000_000_000 or seen.born in born or key in emptied):
             continue
-        if (state := _state(seen.path)) is not None:
-            files.changes.append(Change(seen.path, after=state, command=True))
-            files.setdefault(seen.path, None)
+        # After a loss, what this command wrote may be all that is left of the file.
+        files.changes.append(Change(seen.path, after=_as_is(seen), command=True, only_one=len(files.lost) > known))
+        files.setdefault(seen.path, None)
 
 
-def _note(seen: Seen, after: State | None, files: TurnFiles) -> None:
-    global _lost_some
+def _as_is(seen: Seen) -> State:
+    """By size and date alone: reading every new file took 6 seconds for 1,200 of them."""
+    return State(seen.size, seen.mtime, "")
+
+
+def _note(seen: Seen, now: Seen | None, files: TurnFiles, until: float) -> None:
     copy = _take(seen)
     if copy is None:
         files.lost.append(seen.path)
-        _lost_some = True
         return
-    if after and after.size == seen.size and after.digest and _digest(copy.path) == after.digest:
+    if now and now.size == seen.size and now.size <= ONE_FILE and time.monotonic() < until \
+            and _digest(copy.path) == _digest(now.path):
         return                                   # only its date changed
-    files.changes.append(Change(seen.path, copy, seen, after, command=True))
+    files.changes.append(Change(seen.path, copy, seen, _as_is(now) if now else None, command=True))
     if seen.path not in files:
         files[seen.path] = tools.snapshot_text(copy.path) if seen.size <= SHOWN else "\0"
 
 
-def _write(path: Path, before: Copy | bytes, seen: Seen | None) -> None:
+class _FileOp(ctypes.Structure):
+    _fields_ = [("hwnd", ctypes.c_void_p), ("func", ctypes.c_uint), ("source", ctypes.c_wchar_p),
+                ("target", ctypes.c_wchar_p), ("flags", ctypes.c_ushort), ("aborted", ctypes.c_int),
+                ("names", ctypes.c_void_p), ("title", ctypes.c_wchar_p)]
+
+
+def _recycle(path: Path) -> None:
+    """To the Recycle Bin. The folder cannot tell whether a file a command left is the only copy of something."""
+    if ctypes.windll.kernel32.GetDriveTypeW(path.anchor) != 3:      # Windows would delete it for good
+        raise OSError("this drive has no Recycle Bin")
+    op = _FileOp(func=3, source=f"{path}\0", flags=0x40 | 0x10 | 0x4 | 0x400)    # undoable, and no windows
+    code = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
+    if code or op.aborted or os.path.lexists(path):
+        raise PermissionError("another program may have it open")
+
+
+def _write(path: Path, before: Copy | bytes, seen: Seen | None, recycle: bool) -> None:
     """Put the file back in one step, with its date and attributes."""
-    if isinstance(before, Copy) and before.gone:
-        raise OSError("its copy was deleted to make room")
     path.parent.mkdir(parents=True, exist_ok=True)
     now = _see(path)
     tmp = path.with_name(f"{path.name}.{os.getpid()}.hextmp")
@@ -529,12 +595,14 @@ def _write(path: Path, before: Copy | bytes, seen: Seen | None) -> None:
             shutil.copyfile(before.path, tmp)
         else:
             tmp.write_bytes(before)
-        if now and now.flags & 1:
+        if now and recycle:
+            _recycle(path)
+        elif now and now.flags & 1:
             os.chmod(path, stat.S_IWRITE)
         try:
             tmp.replace(path)
         except OSError:
-            if now and now.flags & 1:
+            if now and now.flags & 1 and path.exists():
                 os.chmod(path, stat.S_IREAD)
             raise
     except PermissionError as exc:
@@ -560,17 +628,31 @@ def _undo(change: Change) -> str:
     if change.moved_from:
         return _move_back(change)
     if change.before is None:
-        if (now := _see(path)) and now.flags & 1:
-            os.chmod(path, stat.S_IWRITE)
+        if change.command:
+            _recycle(path)
+            return f"{path.name} to the Recycle Bin"
         path.unlink(missing_ok=True)
         return f"deleted {path.name}"
-    _write(path, change.before, change.seen)
+    _write(path, change.before, change.seen, recycle=change.command)
     return path.name
+
+
+def _free(change: Change) -> bool:
+    """Nothing is where this file was, so putting it back harms nothing. A folder made in its place goes if it is
+    empty."""
+    if change.before is None or change.moved_from:
+        return False
+    path = Path(change.path)
+    if path.is_dir() and not path.is_symlink():
+        with contextlib.suppress(OSError):
+            for folder, _, _ in os.walk(path, topdown=False):
+                os.rmdir(folder)
+    return not os.path.lexists(path)
 
 
 def put_back(files: dict[str, str | None]) -> tuple[list[str], list[str], list[str]]:
     """Undo one turn. Returns what was restored, what was left as it is, and what failed. Only the entries that
-    failed stay in the journal, so they can be tried again."""
+    failed and may work later stay in the journal."""
     done: dict[str, None] = {}
     alone: dict[str, None] = {}
     failed: list[str] = []
@@ -585,9 +667,11 @@ def put_back(files: dict[str, str | None]) -> tuple[list[str], list[str], list[s
             left.insert(0, change)
         elif keys & settled:
             settled |= keys
-        elif (not _still(change.path, change.after)
-              or change.moved_from and len(keys) == 2 and os.path.lexists(change.moved_from)
-              or change.command and change.before is None and not change.moved_from and _lost_some):
+        elif isinstance(change.before, Copy) and change.before.gone:
+            failed.append(f"{name}: its copy was deleted to make room")
+            settled |= keys
+        elif (change.only_one or not (_still(change.path, change.after) or _free(change))
+              or change.moved_from and len(keys) == 2 and os.path.lexists(change.moved_from)):
             settled |= keys
             alone[name] = None
         else:

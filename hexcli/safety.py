@@ -172,15 +172,17 @@ def _only_reads(s: str, facts: psparse.Facts) -> bool:
 
 # What no copy of a file brings back. Decided by the name of the command that
 # runs, so `Select-String taskkill notes.txt` is not one of them.
-_ENDS_A_PROGRAM = frozenset({"stop-process", "taskkill", "tskill", "stop-service"})
-_ONLY_SHOWS = re.compile(r"[^;|&\n]*\s(?:/\?|-whatif)(?:\s[^;|&\n]*)?", re.IGNORECASE)
+_ENDS_A_PROGRAM = frozenset({"stop-process", "taskkill", "tskill", "stop-service", "restart-service", "remove-service"})
+_ONLY_SHOWS = re.compile(r"[^;|&#\n]*\s(?:/\?|-whatif)(?:\s[^;|&#\n]*)?", re.IGNORECASE)
 # In code outside quotes: the same acts through .NET or an older program.
 _ACTS = re.compile(
     r"\.(?:Kill|CloseMainWindow)\(|\bRegistry\w*\]::(?:SetValue|Create)|\.(?:DeleteSubKey\w*|DeleteValue)\("
-    r"|\bwmic\b.*\b(?:delete|terminate)\b|\bregedit(?:\.exe)?\s+\S|\bsetx(?:\.exe)?\s+(?!/\?)\S"
-    r"|\brobocopy(?:\.exe)?\s.*\s/(?:mir|purge|move|mov)\b|\bshutdown(?:\.exe)?\s+[/-](?:s|r|l|h|p|g|sg)\b",
-    re.IGNORECASE)
-_SETS_VARIABLE = re.compile(r"::SetEnvironmentVariable\(.*(?:User|Machine)", re.IGNORECASE)
+    r"|(?:%|\bforeach(?:-object)?)\s+(?:-membername\s+)?kill\b", re.IGNORECASE)
+_PROGRAM_ACTS = {name: re.compile(rule, re.IGNORECASE) for name, rule in {
+    "wmic": r"\b(?:delete|terminate)\b", "regedit": r"\bregedit(?:\.exe)?\s+\S", "setx": r"\bsetx(?:\.exe)?\s+(?!/\?)\S",
+    "robocopy": r"^(?!.*\s/l\b).*\s/(?:mir|purge|move|mov)\b", "shutdown": r"\s[/-](?:s|r|l|h|p|g|sg)\b",
+    "net": r"\bnet(?:\.exe)?\s+stop\b", "git": r"\bgit(?:\.exe)?\s+stash\s+(?:drop|clear)\b"}.items()}
+_SETS_VARIABLE = re.compile(r"::SetEnvironmentVariable\([^,]+,.*,\s*['\"\[][^,)]*(?:User|Machine)\b", re.IGNORECASE)
 _VALUE = re.compile(r"\s-value\s+(?:'[^']*'|\"[^\"]*\"|\S+)", re.IGNORECASE)
 _ITEM_WRITERS = frozenset({"set-itemproperty", "new-itemproperty", "remove-itemproperty", "clear-itemproperty",
                            "rename-itemproperty", "set-item", "new-item", "move-item", "rename-item", "copy-item"})
@@ -203,6 +205,8 @@ def cannot_be_undone(cmd: str, facts: psparse.Facts, _depth: int = 0) -> bool:
     if _ONLY_SHOWS.fullmatch(cmd.strip()):
         return False
     if _ACTS.search(netuse._without_quoted(cmd)) or _SETS_VARIABLE.search(cmd):
+        return True
+    if any(rule.search(cmd) for name, rule in _PROGRAM_ACTS.items() if name in names):
         return True
     if names & _ENDS_A_PROGRAM or "unregister-scheduledtask" in names:
         return True

@@ -30,6 +30,13 @@ _SHELL = tools.detect_shell("")
 _CFG = {**sa.DEFAULT_CONFIG, "backend": "mock"}
 
 
+def _to_bin(path: Path) -> None:
+    """Stands in for the Recycle Bin, so the tests leave nothing in the user's."""
+    there = Path(os.environ["HEXCLI_HOME"]).parent / "bin"
+    there.mkdir(exist_ok=True)
+    path.rename(there / f"{len(list(there.iterdir()))}-{path.name}")
+
+
 @contextlib.contextmanager
 def _folder(**files: str) -> Iterator[Path]:
     old, home = Path.cwd(), os.environ.get("HEXCLI_HOME")
@@ -43,7 +50,8 @@ def _folder(**files: str) -> Iterator[Path]:
         keep.forget()
         keep._too_big.clear()
         try:
-            yield root
+            with mock.patch.object(keep, "_recycle", _to_bin):
+                yield root
         finally:
             keep.forget()
             os.chdir(old)
@@ -337,6 +345,94 @@ def test_what_may_be_the_only_version_left_is_not_deleted() -> None:
         assert (root / "clean.csv").read_bytes() == b"A" * 5000 and alone == ["clean.csv"]
 
 
+def test_a_file_brought_in_from_elsewhere_is_never_destroyed() -> None:
+    scripts = {
+        "over another": "import os\nos.replace(os.path.join('..','dl','photo.jpg'),'photo.jpg')\n",
+        "after a rename": "import os\nos.rename('photo.jpg','old.jpg')\nos.replace(os.path.join('..','dl','photo.jpg'),'photo.jpg')\n",
+        "copied, then removed": "import os,shutil\ns=os.path.join('..','dl','photo.jpg')\nshutil.copy2(s,'new.jpg')\nos.remove(s)\n",
+    }
+    for what, code in scripts.items():
+        with _folder(photo__jpg="old photo", x__py=code) as root:
+            before = _state(root)
+            (root.parent / "dl").mkdir()
+            (root.parent / "dl" / "photo.jpg").write_text("the only copy")
+            files = keep.TurnFiles()
+            _do(files, "run_code", path="x.py")
+            keep.put_back(files)
+            everywhere = [p.read_text() for p in root.parent.rglob("*") if p.is_file() and p.suffix == ".jpg"]
+            assert "the only copy" in everywhere, what
+            assert before.items() <= _state(root).items(), what
+
+
+def test_a_file_replaced_by_a_folder_comes_back() -> None:
+    code = "import os\nos.remove('data')\nos.mkdir('data')\nopen('data/part.txt','w').write('x')\n"
+    with _folder(data="all of it", x__py=code) as root:
+        before = _state(root)
+        files = keep.TurnFiles()
+        _do(files, "run_code", path="x.py")
+        keep.put_back(files)
+        assert _state(root) == before
+
+
+def test_starting_a_repository_or_branch_does_not_end_the_cover() -> None:
+    with _folder(a__txt="v0") as root:
+        for command in ("git init", "git add a.txt; git -c user.name=t -c user.email=t@t commit -m 1", "git checkout -b new"):
+            files = keep.TurnFiles()
+            _do(files, "run_command", command=f"{command}; Set-Content a.txt x")
+            assert not files.notices, files.notices
+            keep.put_back(files)
+            assert (root / "a.txt").read_text() == "v0", command
+
+
+def test_a_log_that_grows_only_holds_back_its_own_command() -> None:
+    with _folder(app__log="1") as root:
+        first, second = keep.TurnFiles(), keep.TurnFiles()
+        _do(first, "run_command", command="Set-Content one.txt x")
+        keep._copies.clear()
+        with mock.patch.object(keep, "_copy", lambda *a: None):
+            _do(second, "run_command", during=lambda: (root / "app.log").write_text("12"), command="Set-Content two.txt x")
+        keep.put_back(second)
+        keep.put_back(first)
+        assert set(_state(root)) == {"app.log", "two.txt"}
+
+
+def test_a_slow_look_is_tried_again() -> None:
+    with _folder(a__txt="v0") as root:
+        with mock.patch.object(keep, "LOOK_S", -1):
+            _do(keep.TurnFiles(), "run_command", command="Write-Output 1; $x = 1")
+        files = keep.TurnFiles()
+        _do(files, "run_command", command="[IO.File]::WriteAllText((Join-Path $PWD 'a.txt'),'x')")
+        assert [Path(p).name for p in files] == ["a.txt"] and root
+
+
+def test_files_rotated_go_back() -> None:
+    for limit in (keep.ONE_FILE, 1000):          # by content, and without copies
+        with _folder() as root, mock.patch.object(keep, "ONE_FILE", limit):
+            for n, name in enumerate(("a.log", "b.log", "c.log")):
+                (root / name).write_bytes(bytes([65 + n]) * (2000 + n))
+            before = _state(root)
+            time.sleep(2.2 if limit > 1000 else 0)
+            files = keep.TurnFiles()
+            _do(files, "run_command", command="Rename-Item c.log d.log; Rename-Item b.log c.log; Rename-Item a.log b.log")
+            assert not files.lost, files.lost
+            keep.put_back(files)
+            assert _state(root) == before, (limit, list(_state(root)))
+
+
+def test_what_cannot_be_restored_does_not_block_older_turns() -> None:
+    with _folder(a__txt="v0", b__txt="w0") as root:
+        session = {"id": "keep-stuck"}
+        for name in ("b.txt", "a.txt"):
+            files = keep.TurnFiles()
+            _do(files, "run_command", command=f"Set-Content {name} x")
+            sa._record_undo_snapshots(session, files)
+        with mock.patch.object(sa, "cprint", lambda *a, **k: None), mock.patch.object(ui, "confirm_or_deny", lambda *a, **k: True):
+            with open("a.txt", "rb"):
+                for _ in range(3):
+                    repl._restore_files(sa.pop_undo_snapshots(session), session)
+        assert (root / "b.txt").read_text() == "w0" and not sa._SESSION_UNDO_STACK["keep-stuck"]
+
+
 def test_a_large_file_moved_over_a_small_one_goes_back() -> None:
     with _folder(small__txt="s") as root, mock.patch.object(keep, "ONE_FILE", 1000):
         (root / "song.wav").write_bytes(b"\1" * 5000)
@@ -471,13 +567,15 @@ def test_what_no_copy_brings_back_is_asked_first() -> None:
            "curl.exe -T a.txt ftp://x.com", "scp a.txt me@host:/x", 'powershell -Command "Stop-Process -Name x"',
            "cmd /c taskkill /IM x.exe", "(Get-Process x).Kill()", "Get-Process x | % { $_.Kill() }", "wmic process where name='x' delete",
            r"[Microsoft.Win32.Registry]::SetValue('HKEY_CURRENT_USER\X','a',1)", "regedit /s a.reg", "setx PATH x", "robocopy a b /MIR",
-           "[Environment]::SetEnvironmentVariable('A','x','User')", "Stop-Service x", "shutdown /s"]
+           "[Environment]::SetEnvironmentVariable('A','x','User')", "Stop-Service x", "shutdown /s",
+           "Stop-Process -Name x # -whatif", "Get-Process x | ForEach-Object Kill", "net stop spooler", "Restart-Service x", "git stash drop"]
     run = ["schtasks /query", "Disable-ScheduledTask -TaskName B", r"reg query HKCU\X", r"Get-ItemProperty HKCU:\X",
            "Set-ItemProperty a.txt -Name IsReadOnly -Value $false", "irm http://localhost:8000 -Method Post -Body x",
            "curl http://x.com/a.zip -o a.zip", 'Select-String "taskkill" notes.txt', 'git commit -m "stop-process fix"',
            'echo "Stop-Process"', 'Set-Content a.txt "x"', "New-Item a.txt", "python tidy.py", "Get-Process", "Rename-Item a b", "taskkill /?",
            "Stop-Process -Id 3 -WhatIf", "New-Item a.txt -Value 'HKEY_ notes'", "Set-Content n.txt 'HKCU: is a hive'; New-Item d",
-           "robocopy a b", 'Set-Content n.txt "use x.Kill() or setx PATH y"']
+           "robocopy a b", "robocopy a b /MIR /L", "Write-Host setx is old", "net use", "git stash",
+           "[Environment]::SetEnvironmentVariable('X',$env:USERPROFILE)", 'Set-Content n.txt "use x.Kill() or setx PATH y"']
     assert [c for c in ask if safety.classify_command(c) != "destructive"] == []
     assert [c for c in run if safety.classify_command(c) == "destructive"] == []
 

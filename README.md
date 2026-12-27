@@ -200,6 +200,7 @@ Commands are classified before they run:
 Before any other command or script runs, Hex copies files in the working folder
 and the files the command names, so `/undo` can put them back. It shows what
 the command changed and asks first, and it leaves alone any file changed since.
+What it takes away goes to the Recycle Bin.
 The copying stops after 1.5 seconds or 200 MB, named and small files first, and
 goes on at the next command. Not covered:
 
@@ -207,10 +208,11 @@ goes on at the next command. Not covered:
 - in a folder with more than 5,000 files, those the command does not name
 - `.git`, `node_modules`, virtual environments, and cloud files that are not on this PC
 - files elsewhere that a script opens by itself
-- a command that switches the git branch
+- a command with which git goes to another commit: checkout, merge, pull, reset
 
-Hex says when a command changed a file it had no copy of, and asks first when
-the command itself names one over 20 MB as its target. The copies are deleted
+Hex says when a folder is too large, when git went to another commit, and when
+a file changed that it had no copy of. It asks first when a command names a
+file over 20 MB as its target. The copies are deleted
 when Hex closes, or at the next start if its window was closed, and `/undo`
 works until then.
 
