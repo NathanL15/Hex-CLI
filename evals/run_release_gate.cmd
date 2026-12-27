@@ -17,9 +17,8 @@ if "%MTB%"=="" ( echo usage: run_release_gate.cmd ^<tag^> ^<multiturn_baseline.j
 set LOG=evals\results\release_%TAG%.log
 
 echo === RELEASE GATE %TAG%: restart server === >> %LOG%
-taskkill /F /IM npurun.exe >nul 2>&1
-timeout /t 3 /nobreak >nul
-python -c "from hexcli import launcher; launcher._start_npurun_server(); print('npurun up:', launcher._wait_npurun(120))" >> %LOG% 2>&1
+python evals\restart_server.py >> %LOG% 2>&1
+if errorlevel 1 ( echo === no model server, stopped === >> %LOG% & exit /b 1 )
 timeout /t 20 /nobreak >nul
 echo === RELEASE GATE %TAG%: smoke === >> %LOG%
 python -u evals\cases_smoke.py < NUL >> %LOG% 2>&1
@@ -30,8 +29,12 @@ echo multiturn exit %ERRORLEVEL% >> %LOG%
 copy /Y evals\results\multiturn_v2_results.json evals\results\multiturn_%TAG%.json >nul
 echo === RELEASE GATE %TAG%: multiturn compare vs %MTB% === >> %LOG%
 python evals\compare.py %MTB% evals\results\multiturn_%TAG%.json >> %LOG% 2>&1
+rem The probe is for npurun's long-context hang and talks to its port.
+python -c "import sys; from hexcli import geniex; sys.exit(1 if geniex.selected() else 0)"
+if errorlevel 1 goto done
 echo === RELEASE GATE %TAG%: stall probe === >> %LOG%
 python -u tools\backend_bench\stall_rate.py --tag %TAG% --user-tokens 800 --n 20 --max-tokens 400 >> %LOG% 2>&1
 echo stall exit %ERRORLEVEL% >> %LOG%
+:done
 echo === RELEASE GATE %TAG% done === >> %LOG%
 endlocal

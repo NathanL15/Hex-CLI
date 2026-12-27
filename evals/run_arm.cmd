@@ -27,9 +27,8 @@ set LOG=evals\results\%NAME%.log
 set OUT=evals\results\%NAME%_r5.json
 
 echo === %NAME%: restart server === >> %LOG%
-taskkill /F /IM npurun.exe >nul 2>&1
-timeout /t 3 /nobreak >nul
-python -c "from hexcli import launcher; launcher._start_npurun_server(); print('npurun up:', launcher._wait_npurun(120))" >> %LOG% 2>&1
+python evals\restart_server.py >> %LOG% 2>&1
+if errorlevel 1 ( echo === no model server, stopped === >> %LOG% & exit /b 1 )
 
 if /I "%B2%"=="--case" (
     echo === %NAME%: probe %5, 5 runs === >> %LOG%
