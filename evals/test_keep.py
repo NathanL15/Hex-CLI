@@ -457,6 +457,23 @@ def test_files_rotated_go_back() -> None:
             assert _state(root) == before, (limit, list(_state(root)))
 
 
+def test_a_moved_file_may_have_the_date_of_the_one_it_replaced() -> None:
+    """Windows can give a file renamed onto a name just left the creation date of the one before it. The rotation
+    above failed on three of the four CI machines for that. Here the command sets those dates itself."""
+    with _folder() as root, mock.patch.object(keep, "ONE_FILE", 1000):
+        for n, name in enumerate(("a.log", "b.log", "c.log")):
+            (root / name).write_bytes(bytes([65 + n]) * (2000 + n))
+            time.sleep(0.05)
+        before, files = _state(root), keep.TurnFiles()
+        _do(files, "run_command", command=(
+            "$b = (Get-Item b.log).CreationTimeUtc; $c = (Get-Item c.log).CreationTimeUtc; "
+            "Rename-Item c.log d.log; Rename-Item b.log c.log; Rename-Item a.log b.log; "
+            "(Get-Item c.log).CreationTimeUtc = $c; (Get-Item b.log).CreationTimeUtc = $b"))
+        assert not files.lost, files.lost
+        keep.put_back(files)
+        assert _state(root) == before, list(_state(root))
+
+
 def test_ctrl_c_half_way_loses_nothing() -> None:
     with _folder(a__txt="v0", b__txt="w0", c__txt="u0") as root:
         session = {"id": "keep-ctrl-c"}

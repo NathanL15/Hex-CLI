@@ -537,7 +537,10 @@ def _moves(before: Look, after: Look, gone: list[str], changed: list[str], new: 
         if len(there) == 1 and leaving[before[key].stamp] == 1:
             went[key] = there[0]
     for key in changed:
-        there = [k for k in arrived.get(before[key].stamp, []) if k != key and after[k].born == before[key].born]
+        copied = key in _copies and _copies[key][0] == before[key].stamp
+        # Windows may give it the creation date of the file whose name it took. With a copy there is no need to guess.
+        there = [k for k in arrived.get(before[key].stamp, []) if k != key and (
+            after[k].born == before[key].born or not copied and k in before and after[k].born == before[k].born)]
         if len(there) == 1 and there[0] not in went.values():
             went[key] = there[0]
     out: list[tuple[str, str]] = []
