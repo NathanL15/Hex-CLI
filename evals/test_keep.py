@@ -11,8 +11,10 @@ Usage:
 from __future__ import annotations
 
 import contextlib
+import ctypes
 import io
 import os
+import subprocess
 import sys
 import tempfile
 import time
@@ -51,6 +53,10 @@ def _folder(**files: str) -> Iterator[Path]:
 def _state(root: Path) -> dict[str, bytes]:
     return {str(p.relative_to(root)): p.read_bytes() for p in sorted(root.rglob("*"))
             if p.is_file() and ".shellai" not in p.parts}
+
+
+def _held_files(root: Path) -> int:
+    return sum(p.is_file() for p in (root.parent / "data" / "undo").rglob("*"))
 
 
 def _do(files: keep.TurnFiles, tool: str, during: Callable[[], None] | None = None, **args: object) -> str:
@@ -171,13 +177,16 @@ def test_a_large_file_moves_back_without_a_copy_and_is_asked_about_before_it_is_
         assert files.moves and not files.lost
         keep.put_back(files)
         assert _state(root) == before
-        here = Path.cwd()
-        assert keep.at_risk("Move-Item song.wav other.wav -Force", here) == ["other.wav"]
-        assert keep.at_risk("Move-Item small.txt song.wav -Force", here) == ["song.wav"]
-        assert keep.at_risk("Set-Content song.wav x", here) == ["song.wav"]
+        assert keep.at_risk("Move-Item song.wav other.wav -Force") == ["other.wav"]
+        assert keep.at_risk("Move-Item small.txt song.wav -Force") == ["song.wav"]
+        for risky in ("Set-Content song.wav x", "Set-Content -Value x song.wav", "Get-Date > song.wav", "Clear-Content -Path 'song.wav'",
+                      "Compress-Archive small.txt song.wav -Force", "Invoke-WebRequest http://x.com/a -OutFile song.wav",
+                      "[IO.File]::WriteAllText('song.wav','')", "cmd /c copy /y small.txt song.wav", "New-Item song.wav -Force"):
+            assert keep.at_risk(risky) == ["song.wav"], risky
         for fine in ("Rename-Item song.wav b.wav", "Copy-Item song.wav copy.wav", "Set-Content small.txt x", "Get-Item song.wav",
-                     "python x.py 2>&1", "Move-Item song.wav small.txt"):
-            assert keep.at_risk(fine, here) == [], fine
+                     "python x.py 2>&1", "Move-Item song.wav small.txt", "Get-FileHash song.wav > h.txt",
+                     "Get-Content song.wav -TotalCount 5 | Set-Content head.txt", "Get-ChildItem | Where-Object { $_.Length -gt 5 }"):
+            assert keep.at_risk(fine) == [], fine
         asked: list[str] = []
         with mock.patch.object(ui, "confirm_no_copy", lambda cmd, names: asked.extend(names)):
             assert _do(files, "run_command", command="Set-Content song.wav x") == "Blocked by user."
@@ -197,7 +206,7 @@ def test_a_huge_folder_covers_the_named_files_only() -> None:
         files = keep.TurnFiles()
         _do(files, "run_command", command="Set-Content a.txt x")
         assert [Path(p).name for p in files] == ["a.txt"]
-        assert len(keep._copies) == 1, "nothing else may be copied"
+        assert _held_files(root) == 1, "nothing else may be copied"
         keep.put_back(files)
         assert (root / "a.txt").read_text() == "one"
 
@@ -259,6 +268,187 @@ def test_the_copies_are_deleted_at_the_end() -> None:
         assert not any(store.iterdir())
 
 
+def test_a_file_replaced_under_another_case_comes_back() -> None:
+    code = "import os\nopen('tmp','w').write('hex')\nos.replace('tmp','README.md')\n"
+    with _folder(readme__md="user text", x__py=code) as root:
+        before = _state(root)
+        files = keep.TurnFiles()
+        _do(files, "run_code", path="x.py")
+        keep.put_back(files)
+        assert (root / "readme.md").read_text() == "user text" and len(_state(root)) == len(before), _state(root)
+        files = keep.TurnFiles()
+        _do(files, "run_command", command="Rename-Item readme.md README.md")
+        assert "README.md" in os.listdir(root)
+        keep.put_back(files)
+        assert "readme.md" in os.listdir(root)
+
+
+def _edit(files: keep.TurnFiles, path: str, old: str, new: str) -> None:
+    where = str(tools.resolve_path(path))
+    files.editing(where)
+    _do(files, "edit_file", path=path, old_string=old, new_string=new)
+    files.edited(where)
+
+
+def test_a_save_while_a_command_runs_is_never_written_over_unasked() -> None:
+    for turns in (1, 2):
+        with _folder(essay__txt="v0", a__txt="1") as root:
+            first = keep.TurnFiles()
+            second = first if turns == 1 else keep.TurnFiles()
+            _edit(first, "essay.txt", "v0", "v1")
+            _do(second, "run_command", during=lambda: (root / "essay.txt").write_text("their work"), command="Set-Content a.txt x")
+            shown: list[str] = []
+            with mock.patch.object(sa, "cprint", lambda t, *a, **k: shown.append(t)), \
+                    mock.patch.object(ui, "confirm_or_deny", lambda *a, **k: False):
+                repl._restore_files(second)
+                repl._restore_files(first)
+            assert any("essay.txt" in line for line in shown), shown
+            assert (root / "essay.txt").read_text() == "their work", turns
+
+
+def test_an_edit_between_two_commands_of_a_turn_survives() -> None:
+    with _folder(a__txt="v0") as root:
+        files = keep.TurnFiles()
+        _do(files, "run_command", command="Set-Content a.txt h1")
+        (root / "a.txt").write_text("their work")
+        _do(files, "run_command", command="Add-Content a.txt h2")
+        _done, alone, _ = keep.put_back(files)
+        assert (root / "a.txt").read_text() == "their work" and alone == ["a.txt"]
+
+
+def test_an_edit_then_a_rename_in_the_next_turn_survives_undoing_both() -> None:
+    with _folder(a__txt="orig") as root:
+        first, second = keep.TurnFiles(), keep.TurnFiles()
+        _do(first, "run_command", command="Set-Content a.txt hex1")
+        (root / "a.txt").write_text("their work")
+        _do(second, "run_command", command="Rename-Item a.txt b.txt")
+        keep.put_back(second)
+        keep.put_back(first)
+        assert _state(root) == {"a.txt": b"their work"}
+
+
+def test_what_may_be_the_only_version_left_is_not_deleted() -> None:
+    code = "import os\nd=open('big.csv').read()\nopen('clean.csv','w').write(d.upper())\nos.remove('big.csv')\n"
+    with _folder(x__py=code) as root, mock.patch.object(keep, "ONE_FILE", 1000):
+        (root / "big.csv").write_bytes(b"a" * 5000)
+        files = keep.TurnFiles()
+        _do(files, "run_code", path="x.py")
+        _done, alone, _ = keep.put_back(files)
+        assert (root / "clean.csv").read_bytes() == b"A" * 5000 and alone == ["clean.csv"]
+
+
+def test_a_large_file_moved_over_a_small_one_goes_back() -> None:
+    with _folder(small__txt="s") as root, mock.patch.object(keep, "ONE_FILE", 1000):
+        (root / "song.wav").write_bytes(b"\1" * 5000)
+        before = _state(root)
+        files = keep.TurnFiles()
+        _do(files, "run_command", command="Move-Item song.wav small.txt -Force")
+        assert not files.lost
+        keep.put_back(files)
+        assert _state(root) == before
+
+
+def test_one_odd_file_does_not_stop_the_rest() -> None:
+    with _folder(a__txt="v0") as root:
+        odd = "\\\\?\\" + str(root / "odd.")
+        files = keep.TurnFiles()
+        _do(files, "run_command", during=lambda: open(odd, "w").close(), command="Set-Content a.txt h1")
+        try:
+            keep.put_back(files)
+            assert (root / "a.txt").read_text() == "v0"
+        finally:
+            with contextlib.suppress(FileNotFoundError):
+                os.remove(odd)
+
+
+def test_a_locked_file_can_be_tried_again() -> None:
+    with _folder(a__txt="v0") as root:
+        session = {"id": "keep-locked"}
+        files = keep.TurnFiles()
+        _do(files, "run_command", command="Clear-Content a.txt")
+        sa._record_undo_snapshots(session, files)
+        with mock.patch.object(sa, "cprint", lambda *a, **k: None), mock.patch.object(ui, "confirm_or_deny", lambda *a, **k: True):
+            with open("a.txt", "rb"):
+                repl._restore_files(sa.pop_undo_snapshots(session), session)
+                assert (root / "a.txt").read_text() == ""
+            assert sa.last_turn_unsaved(session), "the retry must not remove another exchange"
+            repl._restore_files(sa.pop_undo_snapshots(session), session)
+        assert (root / "a.txt").read_text() == "v0" and not sa._SESSION_UNDO_STACK["keep-locked"]
+
+
+def test_files_made_and_renamed_in_later_steps_go_too() -> None:
+    with _folder(a__txt="v0") as root:
+        before = _state(root)
+        files = keep.TurnFiles()
+        _do(files, "run_command", command="Set-Content a.txt h1; Set-Content made.txt m")
+        time.sleep(2.2)
+        _do(files, "run_command", command="Rename-Item a.txt b.txt; Rename-Item made.txt moved.txt; Add-Content b.txt more")
+        keep.put_back(files)
+        assert _state(root) == before, _state(root)
+
+
+def test_date_and_attributes_come_back() -> None:
+    with _folder(a__txt="v0") as root:
+        os.utime("a.txt", (1e9, 1e9))
+        subprocess.run(["attrib", "+h", "+r", "a.txt"], check=True)
+        files = keep.TurnFiles()
+        with mock.patch.object(ui, "confirm_or_deny", lambda *a, **k: True):
+            _do(files, "run_command", command="Set-ItemProperty a.txt IsReadOnly $false; [IO.File]::Delete((Join-Path $PWD 'a.txt'))")
+        assert not (root / "a.txt").exists()
+        keep.put_back(files)
+        st = os.stat("a.txt")
+        subprocess.run(["attrib", "-h", "-r", "a.txt"], check=True)
+        assert st.st_mtime == 1e9 and st.st_file_attributes & 3 == 3
+
+
+def test_a_switch_of_branch_is_left_to_git() -> None:
+    with _folder(a__txt="main") as root:
+        def git(*a: str) -> str:
+            return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", *a], capture_output=True, text=True).stdout
+        git("init", "-b", "main")
+        git("add", ".")
+        git("commit", "-m", "1")
+        git("checkout", "-b", "f")
+        (root / "a.txt").write_text("feature!")
+        git("commit", "-am", "2")
+        git("checkout", "main")
+        files = keep.TurnFiles()
+        _do(files, "run_command", command="git checkout f")
+        keep.put_back(files)
+        assert (root / "a.txt").read_text() == "feature!" and git("status", "--porcelain", "-uno") == ""
+
+
+def test_a_running_session_keeps_its_copies_and_a_dead_one_does_not() -> None:
+    with _folder(a__txt="v0") as root:
+        store = root.parent / "data" / "undo"
+        code = ("import sys,os;sys.path.insert(0,sys.argv[1]);from hexcli import keep;"
+                "keep.around('x',keep.TurnFiles(),lambda:'');os._exit(1)")
+        subprocess.run([sys.executable, "-c", code, str(Path(sa.__file__).parent.parent)])
+        assert any(store.rglob("0"))
+        alive = store / f"{os.getppid()}-1"
+        alive.mkdir()
+        os.utime(alive, (1, 1))
+        keep.sweep()
+        assert [p.name for p in store.iterdir()] == [alive.name]
+
+
+def test_a_cloud_file_is_not_downloaded_for_a_copy() -> None:
+    with _folder(c__txt="cloud") as root:
+        ctypes.windll.kernel32.SetFileAttributesW(str(root / "c.txt"), 0x1000)
+        look, named, _ = keep.look_at("Get-Content c.txt", root)
+        keep._copy(look, named)
+        assert named and not keep._copies
+
+
+def test_a_copy_is_deleted_with_its_turn() -> None:
+    with _folder(a__txt="v0") as root:
+        files = keep.TurnFiles()
+        _do(files, "run_command", command="Set-Content a.txt x")
+        assert _held_files(root) == 1
+        del files
+        assert _held_files(root) == 0
+
+
 def test_text_tools_refuse_documents() -> None:
     with _folder(a__docx="PK real") as root:
         for tool, args in (("write_file", {"path": "new.docx", "content": "x"}), ("append_file", {"path": "a.docx", "content": "x"}),
@@ -279,11 +469,15 @@ def test_what_no_copy_brings_back_is_asked_first() -> None:
            r"Set-ItemProperty -Path 'HKCU:\Software\X' -Name a -Value 1", r"sp HKCU:\X a 1", r"$p='HKCU:\X'; New-Item $p",
            "Invoke-RestMethod http://x.com -Method Post -Body (Get-Content a.txt)", "curl -d @a.txt http://x.com",
            "curl.exe -T a.txt ftp://x.com", "scp a.txt me@host:/x", 'powershell -Command "Stop-Process -Name x"',
-           "cmd /c taskkill /IM x.exe"]
+           "cmd /c taskkill /IM x.exe", "(Get-Process x).Kill()", "Get-Process x | % { $_.Kill() }", "wmic process where name='x' delete",
+           r"[Microsoft.Win32.Registry]::SetValue('HKEY_CURRENT_USER\X','a',1)", "regedit /s a.reg", "setx PATH x", "robocopy a b /MIR",
+           "[Environment]::SetEnvironmentVariable('A','x','User')", "Stop-Service x", "shutdown /s"]
     run = ["schtasks /query", "Disable-ScheduledTask -TaskName B", r"reg query HKCU\X", r"Get-ItemProperty HKCU:\X",
            "Set-ItemProperty a.txt -Name IsReadOnly -Value $false", "irm http://localhost:8000 -Method Post -Body x",
            "curl http://x.com/a.zip -o a.zip", 'Select-String "taskkill" notes.txt', 'git commit -m "stop-process fix"',
-           'echo "Stop-Process"', 'Set-Content a.txt "x"', "New-Item a.txt", "python tidy.py", "Get-Process", "Rename-Item a b"]
+           'echo "Stop-Process"', 'Set-Content a.txt "x"', "New-Item a.txt", "python tidy.py", "Get-Process", "Rename-Item a b", "taskkill /?",
+           "Stop-Process -Id 3 -WhatIf", "New-Item a.txt -Value 'HKEY_ notes'", "Set-Content n.txt 'HKCU: is a hive'; New-Item d",
+           "robocopy a b", 'Set-Content n.txt "use x.Kill() or setx PATH y"']
     assert [c for c in ask if safety.classify_command(c) != "destructive"] == []
     assert [c for c in run if safety.classify_command(c) == "destructive"] == []
 

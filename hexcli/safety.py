@@ -172,10 +172,19 @@ def _only_reads(s: str, facts: psparse.Facts) -> bool:
 
 # What no copy of a file brings back. Decided by the name of the command that
 # runs, so `Select-String taskkill notes.txt` is not one of them.
-_ENDS_A_PROGRAM = frozenset({"stop-process", "taskkill", "tskill"})
+_ENDS_A_PROGRAM = frozenset({"stop-process", "taskkill", "tskill", "stop-service"})
+_ONLY_SHOWS = re.compile(r"[^;|&\n]*\s(?:/\?|-whatif)(?:\s[^;|&\n]*)?", re.IGNORECASE)
+# In code outside quotes: the same acts through .NET or an older program.
+_ACTS = re.compile(
+    r"\.(?:Kill|CloseMainWindow)\(|\bRegistry\w*\]::(?:SetValue|Create)|\.(?:DeleteSubKey\w*|DeleteValue)\("
+    r"|\bwmic\b.*\b(?:delete|terminate)\b|\bregedit(?:\.exe)?\s+\S|\bsetx(?:\.exe)?\s+(?!/\?)\S"
+    r"|\brobocopy(?:\.exe)?\s.*\s/(?:mir|purge|move|mov)\b|\bshutdown(?:\.exe)?\s+[/-](?:s|r|l|h|p|g|sg)\b",
+    re.IGNORECASE)
+_SETS_VARIABLE = re.compile(r"::SetEnvironmentVariable\(.*(?:User|Machine)", re.IGNORECASE)
+_VALUE = re.compile(r"\s-value\s+(?:'[^']*'|\"[^\"]*\"|\S+)", re.IGNORECASE)
 _ITEM_WRITERS = frozenset({"set-itemproperty", "new-itemproperty", "remove-itemproperty", "clear-itemproperty",
                            "rename-itemproperty", "set-item", "new-item", "move-item", "rename-item", "copy-item"})
-_REGISTRY = re.compile(r"\bHK(?:CU|LM|CR|U):|\bregistry::|\bHKEY_", re.IGNORECASE)
+_REGISTRY = re.compile(r"\bHK(?:CU|LM|CR|U):(?!\s+\w)|\bregistry::|\bHKEY_", re.IGNORECASE)
 _UPLOADERS = frozenset({"scp", "sftp", "ftp", "tftp", "send-mailmessage"})
 _WEB = frozenset({"invoke-webrequest", "invoke-restmethod", "curl", "wget", "start-bitstransfer"})
 _SENDS = re.compile(
@@ -191,13 +200,17 @@ def cannot_be_undone(cmd: str, facts: psparse.Facts, _depth: int = 0) -> bool:
         names = {name.lower().removesuffix(".exe") for name in facts.names}
     else:
         names = {w.lower().removesuffix(".exe") for w in re.findall(r"(?:^|[|;&({=])\s*([\w.-]+)", cmd)}
+    if _ONLY_SHOWS.fullmatch(cmd.strip()):
+        return False
+    if _ACTS.search(netuse._without_quoted(cmd)) or _SETS_VARIABLE.search(cmd):
+        return True
     if names & _ENDS_A_PROGRAM or "unregister-scheduledtask" in names:
         return True
     if "schtasks" in names and re.search(r"/delete\b", cmd, re.IGNORECASE):
         return True
     if "reg" in names and re.search(r"\breg(?:\.exe)?\s+(?:add|import|copy|restore|load)\b", cmd, re.IGNORECASE):
         return True
-    if names & _ITEM_WRITERS and _REGISTRY.search(cmd):
+    if names & _ITEM_WRITERS and _REGISTRY.search(_VALUE.sub("", cmd)):
         return True
     if names & _UPLOADERS or (names & _WEB and _SENDS.search(cmd)):
         return netuse.uses_network(cmd)      # not to this machine's own server

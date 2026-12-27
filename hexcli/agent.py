@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import contextlib
 import json
 import re
 import sys
@@ -869,7 +870,7 @@ def execute_tool_call(config: dict[str, Any], action: dict[str, Any], shell_exe:
                 return ("Blocked: this command accesses sensitive data (credentials, keys, "
                         "or security files) and was not confirmed. Explain to the user what "
                         "you wanted and why, instead of retrying.")
-        if classification != "destructive" and confirm and (large := keep.at_risk(cmd, Path.cwd())) \
+        if classification != "destructive" and confirm and (large := keep.at_risk(cmd)) \
                 and not ui.confirm_no_copy(cmd, large):
             safety.append_audit_log(_CURRENT_SESSION_ID, classification, cmd, "blocked")
             return "Blocked by user."
@@ -1233,7 +1234,7 @@ def run_autopilot(
         # Every way out of a turn is recorded here, or /undo puts back the wrong exchange's files: a
         # greeting returned early and left no entry, and Esc while the model was writing lost the changes.
         _turn_files = outer
-        if session is not None and (finished or snapshots or snapshots.moves):
+        if session is not None and (finished or snapshots or snapshots.changes):
             _record_undo_snapshots(session, snapshots if finished else UnsavedTurn(snapshots))
         _prewarm_backend(config)
 
@@ -1412,7 +1413,7 @@ def _run_autopilot_turn(
     touched_paths: list[str] = []
     # Snapshot original file content before first mutation per path so /undo
     # can restore the exact pre-turn state. None means file was created fresh.
-    _turn_snapshots: dict[str, str | None] = {} if snapshots is None else snapshots
+    _turn_snapshots = keep.TurnFiles() if snapshots is None else snapshots
     # Rolling window for error-loop detection: (tool_name, output) tuples.
     # Entries are (tool, target, is_error, output) — see the trip logic below.
     _loop_tracker: list[tuple[str, str, bool, str]] = []
@@ -1673,13 +1674,7 @@ def _run_autopilot_turn(
         if tool_name in {"edit_file", "write_file", "append_file"} and tool_path:
             try:
                 snap_key = str(resolve_path(tool_path))
-                if snap_key not in _turn_snapshots:
-                    p = Path(snap_key)
-                    before = tools.snapshot_text(p) if p.exists() else None
-                    if isinstance(_turn_snapshots, keep.TurnFiles):
-                        _turn_snapshots.add(snap_key, before)
-                    else:
-                        _turn_snapshots[snap_key] = before
+                _turn_snapshots.editing(snap_key)
             except Exception:
                 pass
 
@@ -1708,8 +1703,6 @@ def _run_autopilot_turn(
                 step_limit = dense
                 if tool_name == "read_file":        # a shorter page, so its header names the lines it shows
                     tool_output = execute_tool_call({**config, "tool_output_limit": dense}, action, shell_exe)
-            if tool_name in _MUTATING_TOOLS and tool_path:
-                keep.left(resolve_path(tool_path))
             if config.get("auto_verify") and tool_name in _MUTATING_TOOLS and tool_path:
                 report, _checked_ok = _check_change(str(tool_path), _before, shell_exe)
                 tool_output += report
@@ -1729,6 +1722,9 @@ def _run_autopilot_turn(
             if turn:
                 turn.record_tool(tool_name, action.get("args", {}), time.monotonic() - tool_start, "error")
         finally:
+            if tool_name in _MUTATING_TOOLS and tool_path:
+                with contextlib.suppress(Exception):
+                    _turn_snapshots.edited(str(resolve_path(tool_path)))
             if live is not None:
                 live.set_activity(None)
         _probe(

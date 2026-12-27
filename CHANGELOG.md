@@ -5,14 +5,15 @@ otherwise.
 
 ## Unreleased
 
-- `/undo` covers what commands and scripts change. Hex copies the files in the
+- `/undo` covers what commands and scripts change. Hex copies files in the
   folder before a command runs, compares afterwards, and puts back what was
   changed, deleted, moved or created. Until now only the edit tools were
   covered, and a file sorted onto itself or moved over another was gone. The
-  first command in a folder waits up to about 1.5 seconds for the copies, later
-  ones 0.02 to 0.04.
-- `/undo` leaves a file alone when you have edited it since. It used to write
-  over your version.
+  first command in a folder waits up to about 1.5 seconds for the copies, a
+  large folder also at the second, later ones 0.02 to 0.07.
+- `/undo` acts on a file only while it is as Hex left it. It used to write over
+  a version you had saved since. A file it could not restore, such as one open
+  in another program, is tried again at the next `/undo`.
 - Stopping a program, deleting a scheduled task, writing the registry and
   uploading ask first. Of 7,252 commands recorded in tests, 226 now ask, and
   each of them does one of these.

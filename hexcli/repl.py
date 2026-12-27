@@ -315,9 +315,13 @@ def _handoff(session: dict[str, Any], turns: list[dict[str, Any]]) -> None:
     sa.cprint(f"  Handoff written to {path.relative_to(root)}.", sa.C.DIM)
 
 
-def _restore_files(snapshots: dict[str, str | None]) -> None:
-    """Put back the files one turn changed; None is a file the turn created."""
-    by_command = sorted(getattr(snapshots, "by_command", ()))
+def _restore_files(snapshots: dict[str, str | None], session: dict[str, Any] | None = None) -> None:
+    """Undo what one turn changed. What could not be put back stays for the next /undo."""
+    changes = getattr(snapshots, "changes", [])
+    by_command = list(dict.fromkeys(f"{c.moved_from} (now {Path(c.path).name})" if c.moved_from else c.path
+                                    for c in changes if c.command))
+    if lost := getattr(snapshots, "lost", None):
+        sa.cprint(f"  No copy was kept of: {', '.join(Path(p).name for p in lost[:15])}", sa.C.YELLOW)
     if by_command:
         # A command's changes are found by looking at the folder, so a file another program
         # saved in the same seconds is among them. The user decides.
@@ -327,18 +331,16 @@ def _restore_files(snapshots: dict[str, str | None]) -> None:
         if len(by_command) > 15:
             sa.cprint(f"    and {len(by_command) - 15} more", sa.C.DIM)
         if not ui.confirm_or_deny("  Put these back? [y/N] "):
-            kept = keep.TurnFiles({p: text for p, text in snapshots.items() if p not in by_command})
-            kept.theirs = getattr(snapshots, "theirs", set())
-            snapshots = kept
+            changes[:] = [c for c in changes if not c.command]
     done, alone, failed = keep.put_back(snapshots)
     if done:
         sa.cprint(f"  Files restored: {', '.join(done)}", sa.C.DIM)
     if alone:
-        sa.cprint(f"  Changed since, left as they are: {', '.join(alone)}", sa.C.YELLOW)
+        sa.cprint(f"  Left as they are: {', '.join(alone)}", sa.C.YELLOW)
     if failed:
         sa.cprint(f"  Could not restore: {', '.join(failed)}", sa.C.YELLOW)
-    if lost := getattr(snapshots, "lost", None):
-        sa.cprint(f"  No copy was kept of: {', '.join(Path(p).name for p in lost)}", sa.C.YELLOW)
+        if session is not None:
+            sa._record_undo_snapshots(session, sa.UnsavedTurn(snapshots))
 
 
 def restart_backend(config: dict[str, Any]) -> bool:
@@ -395,6 +397,7 @@ def _editor_writer(live: Any) -> Any:
 
 def run_repl(config: dict[str, Any]) -> int:
     shell_exe = sa.detect_shell(str(config.get("shell_exe", "") or ""))
+    keep.sweep()
     sessions = sa.load_history_store(config)
     current_session = sa.create_session()
     tel = telemetry.SessionTelemetry(config)
@@ -698,11 +701,11 @@ def run_repl(config: dict[str, Any]) -> int:
         if norm == "/undo":
             msgs: list[dict[str, str]] = current_session.get("messages", [])
             if sa.last_turn_unsaved(current_session):
-                _restore_files(sa.pop_undo_snapshots(current_session))
+                _restore_files(sa.pop_undo_snapshots(current_session), current_session)
             elif len(msgs) >= 2:
                 current_session["messages"] = msgs[:-2]
                 sa.touch_session(current_session)
-                _restore_files(sa.pop_undo_snapshots(current_session))
+                _restore_files(sa.pop_undo_snapshots(current_session), current_session)
                 sa.sync_session_store(sessions, current_session)
                 sa.cprint("  Last exchange removed.", sa.C.DIM)
             elif len(msgs) == 1:

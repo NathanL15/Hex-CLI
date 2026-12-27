@@ -192,19 +192,27 @@ Commands are classified before they run:
 
 | Level | Examples | Behaviour |
 |---|---|---|
-| destructive | `Remove-Item`, `git reset --hard`, `Format-Volume`, `iex`, `Stop-Process`, deleting a scheduled task, writing the registry, uploading | asks first |
+| destructive | `Remove-Item`, `git reset --hard`, `Format-Volume`, `iex`, `Stop-Process`, deleting a scheduled task, writing the registry, `setx`, `robocopy /MIR`, uploading | asks first |
 | sensitive | ssh/gpg/aws keys, hosts file, registry hives, credential stores, `-EncodedCommand` | asks first, denied when non-interactive |
 | safe | `Get-*`, `ls`, `git status` | runs |
 | caution | anything else | runs |
 
-Before any other command or script runs, Hex copies the files in the working
-folder and the files the command names, so `/undo` can put them back. It shows
-what the command changed and asks first, and leaves alone any file you have
-edited since. Some things are not covered: files over 20 MB, unless they were
-only moved, the files in a folder with more than 5,000 that the command does
-not name, and files elsewhere that a script opens by itself. Hex asks before a
-command overwrites a file it names that is too large to copy. The copies are
-deleted when Hex closes, and `/undo` works until then.
+Before any other command or script runs, Hex copies files in the working folder
+and the files the command names, so `/undo` can put them back. It shows what
+the command changed and asks first, and it leaves alone any file changed since.
+The copying stops after 1.5 seconds or 200 MB, named and small files first, and
+goes on at the next command. Not covered:
+
+- files over 20 MB, unless they were only moved
+- in a folder with more than 5,000 files, those the command does not name
+- `.git`, `node_modules`, virtual environments, and cloud files that are not on this PC
+- files elsewhere that a script opens by itself
+- a command that switches the git branch
+
+Hex says when a command changed a file it had no copy of, and asks first when
+the command itself names one over 20 MB as its target. The copies are deleted
+when Hex closes, or at the next start if its window was closed, and `/undo`
+works until then.
 
 File writes stay inside the working directory unless you widen the scope
 with `workspace_write_allow`. Reads can go anywhere. Key and credential
