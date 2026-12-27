@@ -23,6 +23,10 @@ otherwise.
   files. `write_file` used to save plain text as `.docx` and report success.
 - The arm and gate scripts restart the runtime in use. They always restarted
   npurun, also on GenieX.
+- Task scores are level with 3.0.1. On 285 tasks run five times each on a cloud
+  GPU, 3.0.1 passed 78.4 % and this version 77.7 % (p = 0.56). On 80 longer jobs
+  it was 56.8 % and 59.3 % (p = 0.26). Undoing 791 recorded runs of those jobs
+  put the folder back exactly in 788. The other three left a symbolic link.
 
 ## 3.0.1 — 2026-12-26
 
