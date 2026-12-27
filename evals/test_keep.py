@@ -239,6 +239,7 @@ def test_a_named_file_gets_a_copy_when_the_limit_is_full() -> None:
             assert not files.lost and keep._held <= 100, (name, files.lost, keep._held)
             keep.put_back(files)
             assert _state(root) == before
+            del files
         assert keep._held == sum(p.stat().st_size for p in keep._folder.iterdir())
 
 
@@ -417,6 +418,69 @@ def test_files_rotated_go_back() -> None:
             assert not files.lost, files.lost
             keep.put_back(files)
             assert _state(root) == before, (limit, list(_state(root)))
+
+
+def test_ctrl_c_half_way_loses_nothing() -> None:
+    with _folder(a__txt="v0", b__txt="w0", c__txt="u0") as root:
+        session = {"id": "keep-ctrl-c"}
+        files = keep.TurnFiles()
+        _do(files, "run_command", command="Set-Content a.txt x; Set-Content b.txt x; Set-Content c.txt x")
+        sa._record_undo_snapshots(session, files)
+        real, calls = keep._write, []
+
+        def stop(*a: object, **k: object) -> None:
+            calls.append(1)
+            if len(calls) == 2:
+                raise KeyboardInterrupt
+            real(*a, **k)
+
+        with mock.patch.object(sa, "cprint", lambda *a, **k: None), mock.patch.object(ui, "confirm_or_deny", lambda *a, **k: True):
+            with mock.patch.object(keep, "_write", stop), contextlib.suppress(KeyboardInterrupt):
+                repl._restore_files(sa.pop_undo_snapshots(session), session)
+            repl._restore_files(sa.pop_undo_snapshots(session), session)
+        assert _state(root) == {"a.txt": b"v0", "b.txt": b"w0", "c.txt": b"u0"}
+
+
+def test_the_version_undo_replaces_is_in_the_bin_or_beside_it() -> None:
+    for bin_works in (True, False):
+        with _folder(a__txt="v0") as root:
+            files = keep.TurnFiles()
+            _do(files, "run_command", command="Set-Content a.txt hex -NoNewline")
+            with contextlib.ExitStack() as stack:
+                if not bin_works:
+                    stack.enter_context(mock.patch.object(keep, "_recycle", side_effect=OSError("this drive has no Recycle Bin")))
+                keep.put_back(files)
+            assert (root / "a.txt").read_text() == "v0"
+            there = root.parent / "bin" if bin_works else root
+            assert [p.read_text() for p in there.glob("*before undo*")] == ["hex"]
+
+
+def test_a_save_during_the_checks_after_an_edit_is_the_users() -> None:
+    with _folder(a__py="x = 1\n") as root:
+        session: dict = {"id": "keep-check"}
+        sa.set_mock_responses([
+            '{"action":"edit_file","args":{"path":"a.py","old_string":"x = 1","new_string":"x = 2"}}',
+            '{"action":"finish","message":"Changed."}', '{"action":"finish","message":"Changed."}'])
+
+        def saves(*_a: object) -> tuple[str, bool]:
+            (root / "a.py").write_text("their work")
+            return "", True
+
+        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()), \
+                mock.patch.object(sa, "_prewarm_backend", lambda *_: None), mock.patch.object(sa, "_check_change", saves):
+            sa.run_autopilot({**_CFG, "auto_verify": True}, [], "set x to 2 in a.py", _SHELL, session=session)
+        _done, alone, _ = keep.put_back(sa.pop_undo_snapshots(session))
+        assert (root / "a.py").read_text() == "their work" and alone == ["a.py"]
+
+
+def test_a_changed_file_is_read_only_when_it_is_shown() -> None:
+    """1,200 changed files held a command up for 7.8 s; reading each old text was 6 of them."""
+    with _folder(a__txt="v0", b__txt="w0"):
+        files = keep.TurnFiles()
+        with mock.patch.object(tools, "snapshot_text", side_effect=AssertionError("read during the command")):
+            keep.around("Set-Content a.txt x", files, lambda: str(Path("a.txt").write_text("changed")))
+        assert [Path(p).name for p in files] == ["a.txt"] and not files.lost
+        assert list(files.values()) == ["v0"] and dict(files.items()) == {next(iter(files)): "v0"}
 
 
 def test_what_cannot_be_restored_does_not_block_older_turns() -> None:

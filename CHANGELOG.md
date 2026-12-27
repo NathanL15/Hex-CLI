@@ -10,7 +10,7 @@ otherwise.
   changed, deleted, moved or created. Until now only the edit tools were
   covered, and a file sorted onto itself or moved over another was gone. The
   first command in a folder waits up to about 1.5 seconds for the copies, a
-  large folder also at the second, later ones 0.02 to 0.07.
+  large folder also at the second, later ones usually under 0.1.
 - `/undo` acts on a file only while it is as Hex left it. It used to write over
   a version you had saved since. A file it could not restore, such as one open
   in another program, is tried again at the next `/undo`. What it takes away

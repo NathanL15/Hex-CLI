@@ -90,7 +90,8 @@ def render_turn_diffs(snapshots: dict[str, str | None],
     `read_current(path)` returns the file's text now (or None if deleted).
     """
     blocks: list[str] = [_head(f"~ moved {was} to {now}", color) for was, now in getattr(snapshots, "moves", ())]
-    for path, before in list(snapshots.items())[:_MAX_FILES]:
+    for path in list(snapshots)[:_MAX_FILES]:
+        before = snapshots[path]
         try:
             after = read_current(path)
         except Exception:

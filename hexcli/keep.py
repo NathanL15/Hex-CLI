@@ -69,10 +69,16 @@ class Copy:
     """A copy on disk that a journal entry needs. The file goes when the entry does."""
 
     def __init__(self, path: Path, size: int) -> None:
+        global _needed_size
         self.path, self.size, self.gone = path, size, False
+        _needed_size += size
 
     def drop(self) -> None:
+        global _needed_size
+        if self.gone:
+            return
         self.gone = True
+        _needed_size -= self.size
         with contextlib.suppress(OSError):
             self.path.unlink(missing_ok=True)
 
@@ -111,6 +117,29 @@ class TurnFiles(dict):
         self.tried = False                       # a second /undo of what the first could not restore
         self._open: dict[str, tuple[str, bytes | None, Seen | None]] = {}
 
+    @staticmethod
+    def _text(value: object) -> str | None:
+        if not isinstance(value, Copy):
+            return value
+        if value.gone or value.size > SHOWN:
+            return "\0"
+        try:
+            return tools.snapshot_text(value.path)
+        except OSError:
+            return "\0"
+
+    def __getitem__(self, path: str) -> str | None:
+        return self._text(super().__getitem__(path))
+
+    def get(self, path: str, default: str | None = None) -> str | None:
+        return self[path] if path in self else default
+
+    def items(self) -> Iterator[tuple[str, str | None]]:
+        return ((path, self[path]) for path in self)
+
+    def values(self) -> Iterator[str | None]:
+        return (self[path] for path in self)
+
     @property
     def moves(self) -> list[tuple[str, str]]:
         return [(c.moved_from, c.path) for c in self.changes if c.moved_from]
@@ -135,6 +164,7 @@ class TurnFiles(dict):
 _copies: dict[str, tuple[tuple[int, int], Path]] = {}
 _held = 0
 _needed: list[weakref.ref[Copy]] = []
+_needed_size = 0
 _number = itertools.count()
 _folder: Path | None = None
 _too_big: set[str] = set()       # folders with more files than can be looked at
@@ -353,14 +383,9 @@ def _take(seen: Seen) -> Copy | None:
     _held -= seen.size
     copy = Copy(have[1], seen.size)
     _needed.append(weakref.ref(copy))
-    alive = [c for ref in _needed if (c := ref()) is not None and not c.gone]
-    total = sum(c.size for c in alive)
-    for old in alive:                             # oldest first
-        if total <= ALL_CHANGED:
-            break
-        old.drop()
-        total -= old.size
-    _needed[:] = [weakref.ref(c) for c in alive if not c.gone]
+    while _needed_size > ALL_CHANGED and len(_needed) > 1:      # oldest first
+        if (old := _needed.pop(0)()) is not None:
+            old.drop()
     return copy
 
 
@@ -438,8 +463,11 @@ def at_risk(command: str) -> list[str]:
 def _git_log(cwd: Path) -> tuple[Path | None, int]:
     """The repository's log of where HEAD has been, and its length."""
     for folder in (cwd, *cwd.parents):
-        if (folder / ".git").is_dir():
-            log = folder / ".git" / "logs" / "HEAD"
+        repo = folder / ".git"
+        if repo.is_file():                       # a worktree: the file names the real place
+            repo = folder / repo.read_text(encoding="utf-8").partition("gitdir:")[2].strip()
+        if repo.is_dir():
+            log = repo / "logs" / "HEAD"
             return log, log.stat().st_size if log.is_file() else 0
     return None, 0
 
@@ -566,7 +594,7 @@ def _note(seen: Seen, now: Seen | None, files: TurnFiles, until: float) -> None:
         return                                   # only its date changed
     files.changes.append(Change(seen.path, copy, seen, _as_is(now) if now else None, command=True))
     if seen.path not in files:
-        files[seen.path] = tools.snapshot_text(copy.path) if seen.size <= SHOWN else "\0"
+        files[seen.path] = copy                  # read when it is shown: 1,200 of them took 6 seconds
 
 
 class _FileOp(ctypes.Structure):
@@ -579,31 +607,37 @@ def _recycle(path: Path) -> None:
     """To the Recycle Bin. The folder cannot tell whether a file a command left is the only copy of something."""
     if ctypes.windll.kernel32.GetDriveTypeW(path.anchor) != 3:      # Windows would delete it for good
         raise OSError("this drive has no Recycle Bin")
-    op = _FileOp(func=3, source=f"{path}\0", flags=0x40 | 0x10 | 0x4 | 0x400)    # undoable, and no windows
+    op = _FileOp(func=3, source=f"{path}\0", flags=0x40 | 0x10 | 0x4 | 0x400 | 0x4000)
+    # Undoable and without windows, except to ask when Windows would delete it for good.
     code = ctypes.windll.shell32.SHFileOperationW(ctypes.byref(op))
     if code or op.aborted or os.path.lexists(path):
         raise PermissionError("another program may have it open")
 
 
 def _write(path: Path, before: Copy | bytes, seen: Seen | None, recycle: bool) -> None:
-    """Put the file back in one step, with its date and attributes."""
+    """Put the file back in one step, with its date and attributes. At no moment is there only one of the two
+    versions on disk under a name nobody knows."""
     path.parent.mkdir(parents=True, exist_ok=True)
     now = _see(path)
     tmp = path.with_name(f"{path.name}.{os.getpid()}.hextmp")
+    spare = path.with_name(f"{path.stem} (before undo {time.strftime('%H%M%S')}){path.suffix}")
     try:
         if isinstance(before, Copy):
             shutil.copyfile(before.path, tmp)
         else:
             tmp.write_bytes(before)
         if now and recycle:
-            _recycle(path)
-        elif now and now.flags & 1:
+            shutil.copy2(path, spare)
+        if now and now.flags & 1:
             os.chmod(path, stat.S_IWRITE)
         try:
             tmp.replace(path)
         except OSError:
-            if now and now.flags & 1 and path.exists():
+            if now and now.flags & 1:
                 os.chmod(path, stat.S_IREAD)
+            if now and recycle:
+                os.chmod(spare, stat.S_IWRITE)
+                spare.unlink()
             raise
     except PermissionError as exc:
         raise PermissionError("another program may have it open") from exc
@@ -614,6 +648,9 @@ def _write(path: Path, before: Copy | bytes, seen: Seen | None, recycle: bool) -
             os.utime(path, ns=(seen.mtime, seen.mtime))
         if seen.flags & _ATTRIBUTES:
             ctypes.windll.kernel32.SetFileAttributesW(str(path), seen.flags & _ATTRIBUTES)
+    if now and recycle:
+        with contextlib.suppress(OSError):       # with no Recycle Bin it stays next to the file
+            _recycle(spare)
 
 
 def _move_back(change: Change) -> str:
@@ -651,36 +688,42 @@ def _free(change: Change) -> bool:
 
 
 def put_back(files: dict[str, str | None]) -> tuple[list[str], list[str], list[str]]:
-    """Undo one turn. Returns what was restored, what was left as it is, and what failed. Only the entries that
-    failed and may work later stay in the journal."""
+    """Undo one turn. Returns what was restored, what was left as it is, and what failed. Entries that failed and
+    may work later stay in the journal, and so do the ones not reached when Ctrl+C stops this."""
     done: dict[str, None] = {}
     alone: dict[str, None] = {}
     failed: list[str] = []
+    if not isinstance(files, TurnFiles):
+        return [], [], []
     settled: set[str] = set()                    # an earlier entry for these must not act either
     again: set[str] = set()
     left: list[Change] = []
-    for change in reversed(files.changes if isinstance(files, TurnFiles) else []):
-        keys = {_key(change.path)} | ({_key(change.moved_from)} if change.moved_from else set())
-        name = Path(change.path).name
-        if keys & again:
-            again |= keys
-            left.insert(0, change)
-        elif keys & settled:
-            settled |= keys
-        elif isinstance(change.before, Copy) and change.before.gone:
-            failed.append(f"{name}: its copy was deleted to make room")
-            settled |= keys
-        elif (change.only_one or not (_still(change.path, change.after) or _free(change))
-              or change.moved_from and len(keys) == 2 and os.path.lexists(change.moved_from)):
-            settled |= keys
-            alone[name] = None
-        else:
-            try:
-                done[_undo(change)] = None
-            except Exception as exc:  # noqa: BLE001
-                failed.append(f"{name}: {exc}")
+    todo = files.changes[:]
+    try:
+        while todo:
+            change = todo[-1]
+            keys = {_key(change.path)} | ({_key(change.moved_from)} if change.moved_from else set())
+            name = Path(change.path).name
+            if keys & again:
                 again |= keys
                 left.insert(0, change)
-    if isinstance(files, TurnFiles):
-        files.changes[:] = left
+            elif keys & settled:
+                settled |= keys
+            elif isinstance(change.before, Copy) and change.before.gone:
+                failed.append(f"{name}: its copy was deleted to make room")
+                settled |= keys
+            elif (change.only_one or not (_still(change.path, change.after) or _free(change))
+                  or change.moved_from and len(keys) == 2 and os.path.lexists(change.moved_from)):
+                settled |= keys
+                alone[name] = None
+            else:
+                try:
+                    done[_undo(change)] = None
+                except Exception as exc:  # noqa: BLE001
+                    failed.append(f"{name}: {exc}")
+                    again |= keys
+                    left.insert(0, change)
+            todo.pop()
+    finally:
+        files.changes[:] = todo + left
     return list(done), list(alone), failed

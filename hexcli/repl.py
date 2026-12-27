@@ -317,6 +317,18 @@ def _handoff(session: dict[str, Any], turns: list[dict[str, Any]]) -> None:
 
 def _restore_files(snapshots: dict[str, str | None], session: dict[str, Any] | None = None) -> None:
     """Undo what one turn changed. What could not be put back stays for the next /undo."""
+    skip = False
+    try:
+        skip = _put_back(snapshots)
+    finally:                                     # Ctrl+C half way too
+        if session is not None and getattr(snapshots, "changes", None) and not skip:
+            rest = sa.UnsavedTurn(snapshots)
+            rest.tried = True
+            sa._record_undo_snapshots(session, rest)
+
+
+def _put_back(snapshots: dict[str, str | None]) -> bool:
+    """True when the user gives up on what could not be restored."""
     changes = getattr(snapshots, "changes", [])
     by_command = list(dict.fromkeys(f"{c.moved_from} (now {Path(c.path).name})" if c.moved_from else c.path
                                     for c in changes if c.command))
@@ -339,11 +351,8 @@ def _restore_files(snapshots: dict[str, str | None], session: dict[str, Any] | N
         sa.cprint(f"  Left as they are: {', '.join(alone)}", sa.C.YELLOW)
     if failed:
         sa.cprint(f"  Could not restore: {', '.join(failed)}", sa.C.YELLOW)
-        if session is not None and changes and not (
-                getattr(snapshots, "tried", False) and ui.confirm_or_deny("  Skip these from now on? [y/N] ")):
-            rest = sa.UnsavedTurn(snapshots)
-            rest.tried = True
-            sa._record_undo_snapshots(session, rest)
+        return bool(getattr(snapshots, "tried", False)) and ui.confirm_or_deny("  Skip these from now on? [y/N] ")
+    return False
 
 
 def restart_backend(config: dict[str, Any]) -> bool:

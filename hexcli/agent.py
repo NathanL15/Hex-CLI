@@ -1698,6 +1698,8 @@ def _run_autopilot_turn(
             tool_output = execute_tool_call(
                 {**config, "tool_output_limit": step_limit}, action, shell_exe,
                 launch_requested=_launch_requested)
+            if tool_name in _MUTATING_TOOLS and tool_path:       # now: a save during the checks below is the user's
+                _turn_snapshots.edited(str(resolve_path(tool_path)))
             for _ in range(3):      # the start of a file can be denser than all of it
                 dense = _dense_output_limit(config, messages, tool_output, step_limit)
                 if dense >= step_limit:
