@@ -5,6 +5,8 @@ otherwise.
 
 ## Unreleased
 
+## 3.0.1 — 2026-12-26
+
 - A command keeps its last quote. When a command ends in a quoted name, the
   model's reply often has one quote where the command and the reply both need
   one, and the command reached the shell without it:
@@ -21,6 +23,9 @@ otherwise.
 - `fetch_url` checks where a name points before it connects, checks every
   redirect, and checks the address it reached. A public name or a redirect that
   led to a local address got through before.
+- Task scores are level with 3.0.0. On 169 tasks run at least five times each on
+  a cloud GPU, 3.0.0 passed 78.4 % and 3.0.1 passed 77.5 %, a gap within
+  run-to-run variation (p = 0.53).
 
 ## 3.0.0 — 2026-12-26
 
